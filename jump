@@ -1,21 +1,30 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
 local infiniteJumpEnabled = false
-local customJumpPower = 50
+local velocityImpulseMode = true
+local customJumpPower = 55
 local jumpDebounce = false
-local activeTab = "Movement"
+local connections = {}
+local hookedButtons = {}
 
-local function getHumanoid()
+local function trackConnection(conn)
+	table.insert(connections, conn)
+	return conn
+end
+
+local function getCharacterParts()
 	local character = player.Character or player.CharacterAdded:Wait()
-	return character:FindFirstChildOfClass("Humanoid")
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	return character, humanoid, rootPart
 end
 
 -- Root ScreenGui
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "MovementHubUI"
+screenGui.Name = "HalfPunchInfJumpUI"
 screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
@@ -32,7 +41,7 @@ local function makeDraggable(frame, handle)
 	local dragging = false
 	local dragInput, dragStart, startPos
 
-	handle.InputBegan:Connect(function(input)
+	trackConnection(handle.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
 			dragStart = input.Position
@@ -44,15 +53,15 @@ local function makeDraggable(frame, handle)
 				end
 			end)
 		end
-	end)
+	end))
 
-	handle.InputChanged:Connect(function(input)
+	trackConnection(handle.InputChanged:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
 			dragInput = input
 		end
-	end)
+	end))
 
-	UserInputService.InputChanged:Connect(function(input)
+	trackConnection(UserInputService.InputChanged:Connect(function(input)
 		if input == dragInput and dragging then
 			local delta = input.Position - dragStart
 			frame.Position = UDim2.new(
@@ -62,8 +71,69 @@ local function makeDraggable(frame, handle)
 				startPos.Y.Offset + delta.Y
 			)
 		end
-	end)
+	end))
 end
+
+-- Perform Air Jump
+local function performAirJump()
+	if not infiniteJumpEnabled or jumpDebounce then
+		return
+	end
+
+	local _, humanoid, rootPart = getCharacterParts()
+	if not humanoid or humanoid.Health <= 0 then
+		return
+	end
+
+	jumpDebounce = true
+
+	if velocityImpulseMode and rootPart then
+		local currentVel = rootPart.AssemblyLinearVelocity
+		rootPart.AssemblyLinearVelocity = Vector3.new(currentVel.X, customJumpPower, currentVel.Z)
+	end
+
+	humanoid.UseJumpPower = true
+	humanoid.JumpPower = customJumpPower
+	humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+
+	task.wait(0.09)
+	jumpDebounce = false
+end
+
+-- Hook Half Punch's Custom Mobile JUMP Button Automatically
+local function hookGameJumpButton(obj)
+	if hookedButtons[obj] then
+		return
+	end
+	if not (obj:IsA("TextButton") or obj:IsA("ImageButton")) then
+		return
+	end
+
+	local nameLower = string.lower(obj.Name)
+	local textLower = obj:IsA("TextButton") and string.lower(obj.Text) or ""
+
+	if string.find(nameLower, "jump") or textLower == "jump" then
+		hookedButtons[obj] = true
+		trackConnection(obj.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+				performAirJump()
+			end
+		end))
+	end
+end
+
+local function scanForGameJumpButtons()
+	local playerGui = player:FindFirstChildOfClass("PlayerGui")
+	if not playerGui then
+		return
+	end
+	for _, descendant in ipairs(playerGui:GetDescendants()) do
+		hookGameJumpButton(descendant)
+	end
+	trackConnection(playerGui.DescendantAdded:Connect(hookGameJumpButton))
+end
+
+task.spawn(scanForGameJumpButtons)
 
 -- Top Floating "Open Menu" Pill
 local openPill = Instance.new("TextButton")
@@ -86,15 +156,64 @@ pillStroke.Color = Color3.fromRGB(48, 52, 58)
 pillStroke.Thickness = 1
 pillStroke.Parent = openPill
 
+-- Backup Floating Air Jump Button (Visible when Inf Jump is ON)
+local airJumpBtn = Instance.new("TextButton")
+airJumpBtn.Name = "AirJumpButton"
+airJumpBtn.Size = UDim2.new(0, 74, 0, 74)
+airJumpBtn.Position = UDim2.new(1, -175, 1, -175)
+airJumpBtn.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
+airJumpBtn.BackgroundTransparency = 0.2
+airJumpBtn.TextColor3 = Color3.fromRGB(115, 224, 122)
+airJumpBtn.Font = Enum.Font.GothamBold
+airJumpBtn.TextSize = 12
+airJumpBtn.Text = "AIR\nJUMP"
+airJumpBtn.Visible = false
+airJumpBtn.Parent = screenGui
+
+local airCorner = Instance.new("UICorner")
+airCorner.CornerRadius = UDim.new(1, 0)
+airCorner.Parent = airJumpBtn
+
+local airStroke = Instance.new("UIStroke")
+airStroke.Color = Color3.fromRGB(115, 224, 122)
+airStroke.Thickness = 2
+airStroke.Parent = airJumpBtn
+
+trackConnection(airJumpBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		performAirJump()
+	end
+end))
+
+makeDraggable(airJumpBtn, airJumpBtn)
+
 -- Main Hub Window
 local mainWindow = Instance.new("Frame")
 mainWindow.Name = "MainWindow"
-mainWindow.Size = UDim2.new(0, 560, 0, 330)
-mainWindow.Position = UDim2.new(0.5, -280, 0.5, -165)
+mainWindow.AnchorPoint = Vector2.new(0.5, 0.5)
+mainWindow.Size = UDim2.new(0, 540, 0, 320)
+mainWindow.Position = UDim2.new(0.5, 0, 0.52, 0)
 mainWindow.BackgroundColor3 = Color3.fromRGB(20, 21, 23)
 mainWindow.BorderSizePixel = 0
 mainWindow.Active = true
 mainWindow.Parent = screenGui
+
+local windowScale = Instance.new("UIScale")
+windowScale.Parent = mainWindow
+
+local function updateWindowScale()
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return
+	end
+	local vp = camera.ViewportSize
+	local scaleX = (vp.X * 0.92) / 540
+	local scaleY = (vp.Y * 0.82) / 320
+	windowScale.Scale = math.clamp(math.min(scaleX, scaleY, 1), 0.55, 1)
+end
+
+updateWindowScale()
+trackConnection(RunService.RenderStepped:Connect(updateWindowScale))
 
 local windowCorner = Instance.new("UICorner")
 windowCorner.CornerRadius = UDim.new(0, 12)
@@ -118,10 +237,10 @@ headerCorner.CornerRadius = UDim.new(0, 12)
 headerCorner.Parent = headerBar
 
 local titleLabel = Instance.new("TextLabel")
-titleLabel.Size = UDim2.new(1, -120, 0, 22)
+titleLabel.Size = UDim2.new(1, -110, 0, 22)
 titleLabel.Position = UDim2.new(0, 18, 0, 7)
 titleLabel.BackgroundTransparency = 1
-titleLabel.Text = "bestscripter999 | Hub"
+titleLabel.Text = "Half Punch | Inf Jump"
 titleLabel.TextColor3 = Color3.fromRGB(242, 243, 245)
 titleLabel.Font = Enum.Font.GothamBold
 titleLabel.TextSize = 15
@@ -129,17 +248,16 @@ titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 titleLabel.Parent = headerBar
 
 local subtitleLabel = Instance.new("TextLabel")
-subtitleLabel.Size = UDim2.new(1, -120, 0, 16)
+subtitleLabel.Size = UDim2.new(1, -110, 0, 16)
 subtitleLabel.Position = UDim2.new(0, 18, 0, 28)
 subtitleLabel.BackgroundTransparency = 1
-subtitleLabel.Text = "Drag header to move  |  Tap Open Menu to toggle"
+subtitleLabel.Text = "by bestscripter999  |  Tap Open Menu to toggle"
 subtitleLabel.TextColor3 = Color3.fromRGB(150, 154, 160)
 subtitleLabel.Font = Enum.Font.Gotham
 subtitleLabel.TextSize = 11
 subtitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 subtitleLabel.Parent = headerBar
 
--- Window Controls (- and X)
 local minimizeBtn = Instance.new("TextButton")
 minimizeBtn.Size = UDim2.new(0, 28, 0, 28)
 minimizeBtn.Position = UDim2.new(1, -68, 0, 12)
@@ -166,7 +284,7 @@ makeDraggable(openPill, openPill)
 -- Left Sidebar
 local sidebar = Instance.new("Frame")
 sidebar.Name = "Sidebar"
-sidebar.Size = UDim2.new(0, 165, 1, -52)
+sidebar.Size = UDim2.new(0, 155, 1, -52)
 sidebar.Position = UDim2.new(0, 0, 0, 52)
 sidebar.BackgroundColor3 = Color3.fromRGB(22, 23, 25)
 sidebar.BorderSizePixel = 0
@@ -185,8 +303,8 @@ sidebarPad.Parent = sidebar
 -- Content Area
 local contentArea = Instance.new("Frame")
 contentArea.Name = "ContentArea"
-contentArea.Size = UDim2.new(1, -165, 1, -52)
-contentArea.Position = UDim2.new(0, 165, 0, 52)
+contentArea.Size = UDim2.new(1, -155, 1, -52)
+contentArea.Position = UDim2.new(0, 155, 0, 52)
 contentArea.BackgroundColor3 = Color3.fromRGB(26, 27, 30)
 contentArea.BorderSizePixel = 0
 contentArea.Parent = mainWindow
@@ -228,8 +346,7 @@ local function createTab(tabName)
 	pageLayout.Padding = UDim.new(0, 10)
 	pageLayout.Parent = page
 
-	btn.MouseButton1Click:Connect(function()
-		activeTab = tabName
+	trackConnection(btn.MouseButton1Click:Connect(function()
 		for name, tBtn in pairs(tabButtons) do
 			local selected = (name == tabName)
 			tBtn.BackgroundTransparency = selected and 0 or 1
@@ -239,7 +356,7 @@ local function createTab(tabName)
 		for name, tPage in pairs(tabPages) do
 			tPage.Visible = (name == tabName)
 		end
-	end)
+	end))
 
 	tabButtons[tabName] = btn
 	tabPages[tabName] = page
@@ -326,13 +443,13 @@ local function createToggleCard(parent, titleText, descText, defaultVal, onToggl
 		)
 	end
 
-	track.MouseButton1Click:Connect(function()
+	trackConnection(track.MouseButton1Click:Connect(function()
 		state = not state
 		refresh()
 		if onToggle then
 			onToggle(state)
 		end
-	end)
+	end))
 end
 
 local function createSliderCard(parent, titleText, descText, minVal, maxVal, defaultVal, onChanged)
@@ -418,7 +535,7 @@ local function createSliderCard(parent, titleText, descText, minVal, maxVal, def
 		end
 	end
 
-	barBg.InputBegan:Connect(function(input)
+	trackConnection(barBg.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			sliding = true
 			updateFromX(input.Position.X)
@@ -428,92 +545,32 @@ local function createSliderCard(parent, titleText, descText, minVal, maxVal, def
 				end
 			end)
 		end
-	end)
+	end))
 
-	UserInputService.InputChanged:Connect(function(input)
+	trackConnection(UserInputService.InputChanged:Connect(function(input)
 		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 			updateFromX(input.Position.X)
 		end
-	end)
+	end))
 end
 
--- Build Tabs & Controls
-local movementPage = createTab("Movement")
-local settingsPage = createTab("Settings")
+local function createActionCard(parent, titleText, descText, buttonText, onClick)
+	local card = createCard(parent, 68)
 
-createToggleCard(
-	movementPage,
-	"Infinite Jump",
-	"Allows jumping repeatedly in mid-air without touching the ground",
-	false,
-	function(enabled)
-		infiniteJumpEnabled = enabled
-	end
-)
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -110, 0, 20)
+	title.Position = UDim2.new(0, 14, 0, 12)
+	title.BackgroundTransparency = 1
+	title.Text = titleText
+	title.TextColor3 = Color3.fromRGB(240, 242, 245)
+	title.Font = Enum.Font.GothamBold
+	title.TextSize = 13
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Parent = card
 
-createSliderCard(
-	movementPage,
-	"Jump Power",
-	"Vertical jump force applied to your character",
-	50,
-	250,
-	50,
-	function(val)
-		customJumpPower = val
-		local character = player.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-		if humanoid then
-			humanoid.UseJumpPower = true
-			humanoid.JumpPower = customJumpPower
-		end
-	end
-)
-
-createToggleCard(
-	settingsPage,
-	"Show Top Menu Pill",
-	"Keep the floating Open Menu button visible at the top of your screen",
-	true,
-	function(enabled)
-		openPill.Visible = enabled
-	end
-)
-
--- Default to Movement tab
-tabButtons["Movement"].BackgroundTransparency = 0
-tabButtons["Movement"].BackgroundColor3 = Color3.fromRGB(45, 47, 52)
-tabButtons["Movement"].TextColor3 = Color3.fromRGB(255, 255, 255)
-movementPage.Visible = true
-
--- Window Toggle / Minimize / Close
-openPill.MouseButton1Click:Connect(function()
-	mainWindow.Visible = not mainWindow.Visible
-end)
-
-minimizeBtn.MouseButton1Click:Connect(function()
-	local isMinimized = (mainWindow.Size.Y.Offset <= 60)
-	mainWindow.Size = isMinimized and UDim2.new(0, 560, 0, 330) or UDim2.new(0, 560, 0, 52)
-	sidebar.Visible = isMinimized
-	contentArea.Visible = isMinimized
-end)
-
-closeBtn.MouseButton1Click:Connect(function()
-	mainWindow.Visible = false
-end)
-
--- Infinite Jump Handler
-UserInputService.JumpRequest:Connect(function()
-	if not infiniteJumpEnabled or jumpDebounce then
-		return
-	end
-
-	local humanoid = getHumanoid()
-	if humanoid and humanoid.Health > 0 then
-		jumpDebounce = true
-		humanoid.UseJumpPower = true
-		humanoid.JumpPower = customJumpPower
-		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-		task.wait(0.08)
-		jumpDebounce = false
-	end
-end)
+	local desc = Instance.new("TextLabel")
+	desc.Size = UDim2.new(1, -110, 0, 28)
+	desc.Position = UDim2.new(0, 14, 0, 32)
+	desc.BackgroundTransparency = 1
+	desc.Text = descText
+	desc.TextColor3 = Color3.fromRGB(155, 159, 166)
