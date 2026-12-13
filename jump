@@ -1,0 +1,36 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local infiniteJumpEnabled = true
+local jumpDebounce = false
+
+local function getHumanoid()
+	local character = player.Character or player.CharacterAdded:Wait()
+	return character:FindFirstChildOfClass("Humanoid")
+end
+
+UserInputService.JumpRequest:Connect(function()
+	if not infiniteJumpEnabled or jumpDebounce then
+		return
+	end
+
+	local humanoid = getHumanoid()
+	if humanoid and humanoid.Health > 0 then
+		jumpDebounce = true
+		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+		task.wait(0.08)
+		jumpDebounce = false
+	end
+end)
+
+-- Optional: Toggle with the "J" key
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then
+		return
+	end
+
+	if input.KeyCode == Enum.KeyCode.J then
+		infiniteJumpEnabled = not infiniteJumpEnabled
+	end
+end)
