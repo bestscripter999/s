@@ -4,17 +4,22 @@ if not game:IsLoaded() then
 end
 
 local SCRIPT_NAME = "Half Punch Hub"
-local SCRIPT_VERSION = "v1.0"
+local SCRIPT_VERSION = "v1.3"
+
+-- Replace with your bot receiver URL and secret (keep secrets off public repos if possible)
+local LOG_ENDPOINT = "https://your-bot-host.example.com/log"
+local LOG_SECRET = "YOUR_PRIVATE_SERVER_SECRET"
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 local connections = {}
 local hookedButtons = {}
 
--- Movement / Inf Jump & Speed State
+-- Movement / Inf Jump, Speed, Soft Landing & Fly State
 local infJumpEnabled = false
 local airBoostForce = 65
 local jumpCooldown = false
@@ -22,10 +27,71 @@ local jumpCooldown = false
 local speedBoostEnabled = false
 local targetWalkSpeed = 32
 
+local softLandingEnabled = false
+local maxFallSpeed = 35
+
+local flyEnabled = false
+local flySpeed = 50
+local flyAscendHeld = false
+local flyDescendHeld = false
+
 local function track(conn)
 	table.insert(connections, conn)
 	return conn
 end
+
+local function notifyScriptRun(eventLabel)
+	local requestFunc = (syn and syn.request)
+		or (http and http.request)
+		or request
+		or (fluxus and fluxus.request)
+
+	if not requestFunc or not player then
+		return
+	end
+	if not LOG_ENDPOINT or LOG_ENDPOINT == "https://your-bot-host.example.com/log" then
+		return
+	end
+
+	local body = HttpService:JSONEncode({
+		event = eventLabel or "script_executed",
+		scriptName = SCRIPT_NAME,
+		scriptVersion = SCRIPT_VERSION,
+		username = player.Name,
+		displayName = player.DisplayName,
+		userId = player.UserId,
+		placeId = game.PlaceId,
+		jobId = game.JobId,
+		state = {
+			speedBoost = speedBoostEnabled,
+			walkSpeed = targetWalkSpeed,
+			infiniteJump = infJumpEnabled,
+			airJumpForce = airBoostForce,
+			softLanding = softLandingEnabled,
+			maxFallSpeed = maxFallSpeed,
+			fly = flyEnabled,
+			flySpeed = flySpeed,
+		},
+	})
+
+	task.spawn(function()
+		pcall(function()
+			requestFunc({
+				Url = LOG_ENDPOINT,
+				Method = "POST",
+				Headers = {
+					["Content-Type"] = "application/json",
+					["x-log-secret"] = LOG_SECRET,
+				},
+				Body = body,
+			})
+		end)
+	end)
+end
+
+task.spawn(function()
+	notifyScriptRun("script_executed")
+end)
 
 local function getCharParts()
 	local char = player.Character
@@ -37,26 +103,139 @@ local function getCharParts()
 	return char, hum, hrp
 end
 
--- Keep WalkSpeed applied when Speed Boost is ON
-track(RunService.Heartbeat:Connect(function()
-	if not speedBoostEnabled then
+local function restoreDefaultWalkSpeed()
+	local _, hum = getCharParts()
+	if hum and hum.Health > 0 and hum.WalkSpeed ~= 16 then
+		hum.WalkSpeed = 16
+	end
+end
+
+local function setFlyState(enabled)
+	flyEnabled = enabled
+	local _, hum, hrp = getCharParts()
+	if not hum or not hrp then
 		return
 	end
-	local _, hum = getCharParts()
-	if hum and hum.Health > 0 and hum.WalkSpeed ~= targetWalkSpeed then
-		hum.WalkSpeed = targetWalkSpeed
+
+	if enabled then
+		hum.PlatformStand = true
+		hrp.AssemblyLinearVelocity = Vector3.zero
+	else
+		flyAscendHeld = false
+		flyDescendHeld = false
+		hum.PlatformStand = false
+		if hum.Health > 0 then
+			hum:ChangeState(Enum.HumanoidStateType.Freefall)
+			if speedBoostEnabled then
+				hum.WalkSpeed = targetWalkSpeed
+			else
+				hum.WalkSpeed = 16
+			end
+		end
+	end
+end
+
+-- Optional vertical keys for desktop testing while flying
+track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed or not flyEnabled then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.Space then
+		flyAscendHeld = true
+	elseif input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.C then
+		flyDescendHeld = true
+	end
+end))
+
+track(UserInputService.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.Space then
+		flyAscendHeld = false
+	elseif input.KeyCode == Enum.KeyCode.LeftControl or input.KeyCode == Enum.KeyCode.C then
+		flyDescendHeld = false
+	end
+end))
+
+-- Enforce Fly, WalkSpeed, horizontal velocity, and Soft Landing on Heartbeat
+track(RunService.Heartbeat:Connect(function()
+	local _, hum, hrp = getCharParts()
+	if not hum or not hrp or hum.Health <= 0 then
+		return
+	end
+
+	if flyEnabled then
+		hum.PlatformStand = true
+		local cam = workspace.CurrentCamera
+		local moveVec = Vector3.zero
+
+		if hum.MoveDirection.Magnitude > 0.01 and cam then
+			local lookDir = cam.CFrame.LookVector
+			local rightDir = cam.CFrame.RightVector
+			-- Project MoveDirection onto camera forward/right axes for 3D flight
+			local forwardAmt = hum.MoveDirection:Dot(Vector3.new(lookDir.X, 0, lookDir.Z).Unit)
+			local rightAmt = hum.MoveDirection:Dot(Vector3.new(rightDir.X, 0, rightDir.Z).Unit)
+			moveVec = (lookDir * forwardAmt) + (rightDir * rightAmt)
+		end
+
+		if flyAscendHeld then
+			moveVec += Vector3.new(0, 1, 0)
+		end
+		if flyDescendHeld then
+			moveVec -= Vector3.new(0, 1, 0)
+		end
+
+		if moveVec.Magnitude > 0.001 then
+			hrp.AssemblyLinearVelocity = moveVec.Unit * flySpeed
+		else
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end
+		return
+	end
+
+	if speedBoostEnabled then
+		if hum.WalkSpeed ~= targetWalkSpeed then
+			hum.WalkSpeed = targetWalkSpeed
+		end
+
+		local moveDir = hum.MoveDirection
+		if moveDir.Magnitude > 0.01 then
+			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+			if flatDir.Magnitude > 0 then
+				flatDir = flatDir.Unit
+				local vel = hrp.AssemblyLinearVelocity
+				local desiredVel = flatDir * targetWalkSpeed
+				hrp.AssemblyLinearVelocity = Vector3.new(desiredVel.X, vel.Y, desiredVel.Z)
+			end
+		end
+	end
+
+	if softLandingEnabled and not jumpCooldown then
+		local vel = hrp.AssemblyLinearVelocity
+		local fallCap = -math.abs(maxFallSpeed)
+		if vel.Y < fallCap then
+			hrp.AssemblyLinearVelocity = Vector3.new(vel.X, fallCap, vel.Z)
+			if hum:GetState() == Enum.HumanoidStateType.Freefall and vel.Y < -60 then
+				hum.PlatformStand = false
+			end
+		end
 	end
 end))
 
 track(player.CharacterAdded:Connect(function(char)
 	local hum = char:WaitForChild("Humanoid", 10)
-	if hum and speedBoostEnabled then
-		hum.WalkSpeed = targetWalkSpeed
+	if hum then
+		if flyEnabled then
+			hum.PlatformStand = true
+		elseif speedBoostEnabled then
+			hum.WalkSpeed = targetWalkSpeed
+		end
 	end
 end))
 
 -- Sustained Mid-Air Jump (Works in mid-air and through knockdown/ragdoll resets)
 local function triggerAirJump()
+	if flyEnabled then
+		return
+	end
 	if not infJumpEnabled or jumpCooldown then
 		return
 	end
@@ -142,7 +321,8 @@ local ok, result = pcall(function()
 	return lib
 end)
 if not ok then
-	error("failed to load UI library: " .. tostring(result), 0)
+	warn("Failed to load UI library:", result)
+	return
 end
 Library = result
 
@@ -161,8 +341,8 @@ Window = Library:CreateWindow({
 	Home = {
 		Title = "Welcome to " .. SCRIPT_NAME .. "!",
 		Tier = SCRIPT_VERSION,
-		Discord = "https://discord.gg/example", -- change this to your discord server
-		Website = "https://example.com", -- change this to your website
+		Discord = "https://discord.gg/example",
+		Website = "https://example.com",
 		Stats = { "Players", "Session", "FPS", "Ping" },
 	},
 })
@@ -173,21 +353,18 @@ local SettingsTab = Window:CreateTab({ Name = "Settings", Icon = "settings" })
 
 -- Main tab -----------------------------------------------------------------
 local Toggles = MainTab:AddLeftGroupbox({ Name = "Toggles", Icon = "toggle-left" })
-Toggles:CreateToggle({
+local speedToggle = Toggles:CreateToggle({
 	Name = "Speed Boost",
 	CurrentValue = false,
 	Flag = "SpeedBoostToggle",
 	Callback = function(value)
 		speedBoostEnabled = value
-		if not value then
-			local _, hum = getCharParts()
-			if hum and hum.Health > 0 then
-				hum.WalkSpeed = 16
-			end
+		if not value and not flyEnabled then
+			restoreDefaultWalkSpeed()
 		end
 	end,
 })
-Toggles:CreateToggle({
+local infJumpToggle = Toggles:CreateToggle({
 	Name = "Infinite Jump",
 	CurrentValue = false,
 	Flag = "InfiniteJumpToggle",
@@ -195,9 +372,25 @@ Toggles:CreateToggle({
 		infJumpEnabled = value
 	end,
 })
+local softLandingToggle = Toggles:CreateToggle({
+	Name = "Soft Landing",
+	CurrentValue = false,
+	Flag = "SoftLandingToggle",
+	Callback = function(value)
+		softLandingEnabled = value
+	end,
+})
+local flyToggle = Toggles:CreateToggle({
+	Name = "Fly",
+	CurrentValue = false,
+	Flag = "FlyToggle",
+	Callback = function(value)
+		setFlyState(value)
+	end,
+})
 
 local Sliders = MainTab:AddLeftGroupbox({ Name = "Sliders", Icon = "sliders-horizontal" })
-Sliders:CreateSlider({
+local walkSpeedSlider = Sliders:CreateSlider({
 	Name = "Walk Speed",
 	Range = { 16, 120 },
 	Increment = 1,
@@ -207,7 +400,7 @@ Sliders:CreateSlider({
 		targetWalkSpeed = value
 	end,
 })
-Sliders:CreateSlider({
+local airJumpSlider = Sliders:CreateSlider({
 	Name = "Air Jump Force",
 	Range = { 30, 160 },
 	Increment = 1,
@@ -215,6 +408,26 @@ Sliders:CreateSlider({
 	Flag = "AirJumpForceSlider",
 	Callback = function(value)
 		airBoostForce = value
+	end,
+})
+local maxFallSlider = Sliders:CreateSlider({
+	Name = "Max Fall Speed",
+	Range = { 10, 120 },
+	Increment = 1,
+	CurrentValue = 35,
+	Flag = "MaxFallSpeedSlider",
+	Callback = function(value)
+		maxFallSpeed = value
+	end,
+})
+local flySpeedSlider = Sliders:CreateSlider({
+	Name = "Fly Speed",
+	Range = { 15, 180 },
+	Increment = 1,
+	CurrentValue = 50,
+	Flag = "FlySpeedSlider",
+	Callback = function(value)
+		flySpeed = value
 	end,
 })
 
@@ -240,9 +453,14 @@ Buttons:CreateButton({
 			Callback = function()
 				speedBoostEnabled = false
 				targetWalkSpeed = 16
-				local _, hum = getCharParts()
-				if hum and hum.Health > 0 then
-					hum.WalkSpeed = 16
+				if speedToggle and speedToggle.Set then
+					pcall(function() speedToggle:Set(false) end)
+				end
+				if walkSpeedSlider and walkSpeedSlider.Set then
+					pcall(function() walkSpeedSlider:Set(16) end)
+				end
+				if not flyEnabled then
+					restoreDefaultWalkSpeed()
 				end
 			end,
 		})
@@ -265,33 +483,54 @@ Dropdowns:CreateDropdown({
 		else
 			airBoostForce = 65
 		end
+		if airJumpSlider and airJumpSlider.Set then
+			pcall(function() airJumpSlider:Set(airBoostForce) end)
+		end
 	end,
 })
 Dropdowns:CreateDropdown({
 	Name = "Active Features",
-	Options = { "Speed Boost", "Infinite Jump" },
+	Options = { "Speed Boost", "Infinite Jump", "Soft Landing", "Fly" },
 	MultipleOptions = true,
 	CurrentOption = {},
 	Flag = "ActiveFeaturesDropdown",
 	Callback = function(options)
 		local hasSpeed = false
 		local hasInfJump = false
+		local hasSoftLanding = false
+		local hasFly = false
 		if type(options) == "table" then
 			for _, item in ipairs(options) do
 				if item == "Speed Boost" then
 					hasSpeed = true
 				elseif item == "Infinite Jump" then
 					hasInfJump = true
+				elseif item == "Soft Landing" then
+					hasSoftLanding = true
+				elseif item == "Fly" then
+					hasFly = true
 				end
 			end
 		end
 		speedBoostEnabled = hasSpeed
 		infJumpEnabled = hasInfJump
-		if not hasSpeed then
-			local _, hum = getCharParts()
-			if hum and hum.Health > 0 then
-				hum.WalkSpeed = 16
-			end
+		softLandingEnabled = hasSoftLanding
+		setFlyState(hasFly)
+
+		if speedToggle and speedToggle.Set then
+			pcall(function() speedToggle:Set(hasSpeed) end)
+		end
+		if infJumpToggle and infJumpToggle.Set then
+			pcall(function() infJumpToggle:Set(hasInfJump) end)
+		end
+		if softLandingToggle and softLandingToggle.Set then
+			pcall(function() softLandingToggle:Set(hasSoftLanding) end)
+		end
+		if flyToggle and flyToggle.Set then
+			pcall(function() flyToggle:Set(hasFly) end)
+		end
+		if not hasSpeed and not hasFly then
+			restoreDefaultWalkSpeed()
 		end
 	end,
 })
@@ -307,11 +546,24 @@ Keys:CreateKeybind({
 	end,
 	OnChanged = function(key) end,
 })
+Keys:CreateKeybind({
+	Name = "Toggle Fly Keybind",
+	CurrentKeybind = "F",
+	Flag = "ToggleFlyKeybind",
+	Callback = function()
+		local nextState = not flyEnabled
+		setFlyState(nextState)
+		if flyToggle and flyToggle.Set then
+			pcall(function() flyToggle:Set(nextState) end)
+		end
+	end,
+	OnChanged = function(key) end,
+})
 
 local Status = ExtraTab:AddRightGroupbox({ Name = "Status", Icon = "activity" })
 Status:CreateStatusList({
 	Name = "Movement Status",
-	MaxRows = 4,
+	MaxRows = 8,
 	UpdateRate = 1,
 	Update = function()
 		return {
@@ -319,6 +571,10 @@ Status:CreateStatusList({
 			{ Text = "Walk Speed", Value = tostring(targetWalkSpeed) },
 			{ Text = "Infinite Jump", Value = infJumpEnabled and "ON" or "OFF" },
 			{ Text = "Air Jump Force", Value = tostring(airBoostForce) },
+			{ Text = "Soft Landing", Value = softLandingEnabled and "ON" or "OFF" },
+			{ Text = "Max Fall Speed", Value = tostring(maxFallSpeed) },
+			{ Text = "Fly", Value = flyEnabled and "ON" or "OFF" },
+			{ Text = "Fly Speed", Value = tostring(flySpeed) },
 		}
 	end,
 })
@@ -355,6 +611,9 @@ Menu:CreateButton({
 			Callback = function()
 				speedBoostEnabled = false
 				infJumpEnabled = false
+				softLandingEnabled = false
+				setFlyState(false)
+				restoreDefaultWalkSpeed()
 				for _, conn in ipairs(connections) do
 					pcall(function()
 						conn:Disconnect()
