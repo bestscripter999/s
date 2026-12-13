@@ -1,3 +1,11 @@
+-- Library icons are inside source code, you can change them to any icon you want.
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+local SCRIPT_NAME = "Half Punch Hub"
+local SCRIPT_VERSION = "v1.0"
+
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
@@ -20,7 +28,10 @@ local function track(conn)
 end
 
 local function getCharParts()
-	local char = player.Character or player.CharacterAdded:Wait()
+	local char = player.Character
+	if not char then
+		return nil, nil, nil
+	end
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	local hrp = char:FindFirstChild("HumanoidRootPart")
 	return char, hum, hrp
@@ -28,9 +39,10 @@ end
 
 -- Keep WalkSpeed applied when Speed Boost is ON
 track(RunService.Heartbeat:Connect(function()
-	if not speedBoostEnabled then return end
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not speedBoostEnabled then
+		return
+	end
+	local _, hum = getCharParts()
 	if hum and hum.Health > 0 and hum.WalkSpeed ~= targetWalkSpeed then
 		hum.WalkSpeed = targetWalkSpeed
 	end
@@ -43,62 +55,15 @@ track(player.CharacterAdded:Connect(function(char)
 	end
 end))
 
--- Root Gui
-local gui = Instance.new("ScreenGui")
-gui.Name = "HalfPunchCustomHub"
-gui.ResetOnSpawn = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
-if gethui then
-	gui.Parent = gethui()
-elseif syn and syn.protect_gui then
-	syn.protect_gui(gui)
-	gui.Parent = game:GetService("CoreGui")
-else
-	gui.Parent = player:WaitForChild("PlayerGui")
-end
-
-local function makeDraggable(frame, handle)
-	local dragging = false
-	local dragInput, dragStart, startPos
-
-	track(handle.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			dragStart = input.Position
-			startPos = frame.Position
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then
-					dragging = false
-				end
-			end)
-		end
-	end))
-
-	track(handle.InputChanged:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-			dragInput = input
-		end
-	end))
-
-	track(UserInputService.InputChanged:Connect(function(input)
-		if input == dragInput and dragging then
-			local delta = input.Position - dragStart
-			frame.Position = UDim2.new(
-				startPos.X.Scale,
-				startPos.X.Offset + delta.X,
-				startPos.Y.Scale,
-				startPos.Y.Offset + delta.Y
-			)
-		end
-	end))
-end
-
 -- Sustained Mid-Air Jump (Works in mid-air and through knockdown/ragdoll resets)
 local function triggerAirJump()
-	if not infJumpEnabled or jumpCooldown then return end
+	if not infJumpEnabled or jumpCooldown then
+		return
+	end
 	local _, hum, hrp = getCharParts()
-	if not hum or not hrp then return end
+	if not hum or not hrp or hum.Health <= 0 then
+		return
+	end
 
 	jumpCooldown = true
 	hum.PlatformStand = false
@@ -113,19 +78,26 @@ local function triggerAirJump()
 			hrp.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, airBoostForce), v.Z)
 		end
 		if elapsed >= 0.12 then
-			if boostConn then boostConn:Disconnect() end
+			if boostConn then
+				boostConn:Disconnect()
+			end
 		end
 	end)
 	track(boostConn)
 
-	task.wait(0.11)
-	jumpCooldown = false
+	task.delay(0.11, function()
+		jumpCooldown = false
+	end)
 end
 
 -- Hook Half Punch's Custom Mobile JUMP Button
 local function tryHookJumpButton(obj)
-	if hookedButtons[obj] then return end
-	if not (obj:IsA("TextButton") or obj:IsA("ImageButton")) then return end
+	if hookedButtons[obj] then
+		return
+	end
+	if not (obj:IsA("TextButton") or obj:IsA("ImageButton")) then
+		return
+	end
 
 	local n = string.lower(obj.Name)
 	local t = obj:IsA("TextButton") and string.lower(obj.Text) or ""
@@ -142,458 +114,269 @@ end
 
 task.spawn(function()
 	local pg = player:FindFirstChildOfClass("PlayerGui")
-	if not pg then return end
+	if not pg then
+		return
+	end
 	for _, desc in ipairs(pg:GetDescendants()) do
 		tryHookJumpButton(desc)
 	end
 	track(pg.DescendantAdded:Connect(tryHookJumpButton))
 end)
 
--- Top Pill ("HP | Open Menu")
-local topPill = Instance.new("TextButton")
-topPill.Size = UDim2.new(0, 136, 0, 32)
-topPill.Position = UDim2.new(0.5, -68, 0.02, 0)
-topPill.BackgroundColor3 = Color3.fromRGB(24, 26, 29)
-topPill.TextColor3 = Color3.fromRGB(115, 224, 122)
-topPill.Font = Enum.Font.GothamBold
-topPill.TextSize = 13
-topPill.Text = "HP | Open Menu"
-topPill.Visible = false
-topPill.Parent = gui
-
-Instance.new("UICorner", topPill).CornerRadius = UDim.new(1, 0)
-local pillStroke = Instance.new("UIStroke", topPill)
-pillStroke.Color = Color3.fromRGB(52, 56, 62)
-pillStroke.Thickness = 1
-makeDraggable(topPill, topPill)
-
--- Main Hub Window
-local mainWin = Instance.new("Frame")
-mainWin.AnchorPoint = Vector2.new(0.5, 0.5)
-mainWin.Size = UDim2.new(0, 560, 0, 325)
-mainWin.Position = UDim2.new(0.5, 0, 0.52, 0)
-mainWin.BackgroundColor3 = Color3.fromRGB(22, 23, 25)
-mainWin.BorderSizePixel = 0
-mainWin.Active = true
-mainWin.Visible = false
-mainWin.Parent = gui
-
-local winScale = Instance.new("UIScale", mainWin)
-local function refreshScale()
-	local cam = workspace.CurrentCamera
-	if not cam then return end
-	local vp = cam.ViewportSize
-	winScale.Scale = math.clamp(math.min((vp.X * 0.92) / 560, (vp.Y * 0.82) / 325, 1), 0.55, 1)
-end
-refreshScale()
-track(RunService.RenderStepped:Connect(refreshScale))
-
-Instance.new("UICorner", mainWin).CornerRadius = UDim.new(0, 12)
-local winStroke = Instance.new("UIStroke", mainWin)
-winStroke.Color = Color3.fromRGB(44, 46, 50)
-winStroke.Thickness = 1
-
--- Header
-local header = Instance.new("Frame")
-header.Size = UDim2.new(1, 0, 0, 50)
-header.BackgroundColor3 = Color3.fromRGB(26, 27, 30)
-header.BorderSizePixel = 0
-header.Parent = mainWin
-Instance.new("UICorner", header).CornerRadius = UDim.new(0, 12)
-
-local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(1, -120, 0, 20)
-titleLbl.Position = UDim2.new(0, 16, 0, 7)
-titleLbl.BackgroundTransparency = 1
-titleLbl.Text = "Half Punch | Hub"
-titleLbl.TextColor3 = Color3.fromRGB(240, 242, 245)
-titleLbl.Font = Enum.Font.GothamBold
-titleLbl.TextSize = 15
-titleLbl.TextXAlignment = Enum.TextXAlignment.Left
-titleLbl.Parent = header
-
-local subLbl = Instance.new("TextLabel")
-subLbl.Size = UDim2.new(1, -120, 0, 16)
-subLbl.Position = UDim2.new(0, 16, 0, 27)
-subLbl.BackgroundTransparency = 1
-subLbl.Text = "Drag header to move  |  Tap HP | Open Menu to toggle"
-subLbl.TextColor3 = Color3.fromRGB(150, 154, 160)
-subLbl.Font = Enum.Font.Gotham
-subLbl.TextSize = 11
-subLbl.TextXAlignment = Enum.TextXAlignment.Left
-subLbl.Parent = header
-
-local minBtn = Instance.new("TextButton")
-minBtn.Size = UDim2.new(0, 28, 0, 28)
-minBtn.Position = UDim2.new(1, -68, 0, 11)
-minBtn.BackgroundTransparency = 1
-minBtn.Text = "-"
-minBtn.TextColor3 = Color3.fromRGB(190, 194, 200)
-minBtn.Font = Enum.Font.GothamBold
-minBtn.TextSize = 16
-minBtn.Parent = header
-
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 28, 0, 28)
-closeBtn.Position = UDim2.new(1, -36, 0, 11)
-closeBtn.BackgroundTransparency = 1
-closeBtn.Text = "X"
-closeBtn.TextColor3 = Color3.fromRGB(190, 194, 200)
-closeBtn.Font = Enum.Font.GothamBold
-closeBtn.TextSize = 13
-closeBtn.Parent = header
-
-makeDraggable(mainWin, header)
-
--- Sidebar & Content
-local sidebar = Instance.new("Frame")
-sidebar.Size = UDim2.new(0, 165, 1, -50)
-sidebar.Position = UDim2.new(0, 0, 0, 50)
-sidebar.BackgroundColor3 = Color3.fromRGB(24, 25, 28)
-sidebar.BorderSizePixel = 0
-sidebar.Parent = mainWin
-
-local sbList = Instance.new("UIListLayout", sidebar)
-sbList.Padding = UDim.new(0, 6)
-local sbPad = Instance.new("UIPadding", sidebar)
-sbPad.PaddingTop = UDim.new(0, 12)
-sbPad.PaddingLeft = UDim.new(0, 10)
-sbPad.PaddingRight = UDim.new(0, 10)
-
-local content = Instance.new("Frame")
-content.Size = UDim2.new(1, -165, 1, -50)
-content.Position = UDim2.new(0, 165, 0, 50)
-content.BackgroundColor3 = Color3.fromRGB(29, 30, 34)
-content.BorderSizePixel = 0
-content.Parent = mainWin
-Instance.new("UICorner", content).CornerRadius = UDim.new(0, 10)
-
-local tabs, pages = {}, {}
-local function addTab(name)
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 0, 34)
-	btn.BackgroundColor3 = Color3.fromRGB(48, 50, 56)
-	btn.BackgroundTransparency = 1
-	btn.Text = "  " .. name
-	btn.TextColor3 = Color3.fromRGB(165, 169, 175)
-	btn.Font = Enum.Font.GothamMedium
-	btn.TextSize = 13
-	btn.TextXAlignment = Enum.TextXAlignment.Left
-	btn.Parent = sidebar
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-
-	local page = Instance.new("ScrollingFrame")
-	page.Size = UDim2.new(1, -24, 1, -24)
-	page.Position = UDim2.new(0, 12, 0, 12)
-	page.BackgroundTransparency = 1
-	page.ScrollBarThickness = 3
-	page.CanvasSize = UDim2.new(0, 0, 0, 0)
-	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	page.Visible = false
-	page.Parent = content
-
-	local layout = Instance.new("UIListLayout", page)
-	layout.Padding = UDim.new(0, 10)
-
-	track(btn.MouseButton1Click:Connect(function()
-		for tName, tBtn in pairs(tabs) do
-			local active = (tName == name)
-			tBtn.BackgroundTransparency = active and 0 or 1
-			tBtn.TextColor3 = active and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(165, 169, 175)
-		end
-		for pName, pFrame in pairs(pages) do
-			pFrame.Visible = (pName == name)
-		end
-	end))
-
-	tabs[name] = btn
-	pages[name] = page
-	return page
-end
-
-local function makeCard(parent)
-	local card = Instance.new("Frame")
-	card.Size = UDim2.new(1, 0, 0, 68)
-	card.BackgroundColor3 = Color3.fromRGB(40, 42, 47)
-	card.BorderSizePixel = 0
-	card.Parent = parent
-	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 10)
-	local stroke = Instance.new("UIStroke", card)
-	stroke.Color = Color3.fromRGB(58, 61, 67)
-	stroke.Thickness = 1
-	return card
-end
-
-local function addToggle(parent, titleText, descText, initial, cb)
-	local card = makeCard(parent)
-	local state = initial
-
-	local tLbl = Instance.new("TextLabel")
-	tLbl.Size = UDim2.new(1, -80, 0, 20)
-	tLbl.Position = UDim2.new(0, 14, 0, 12)
-	tLbl.BackgroundTransparency = 1
-	tLbl.Text = titleText
-	tLbl.TextColor3 = Color3.fromRGB(240, 242, 245)
-	tLbl.Font = Enum.Font.GothamBold
-	tLbl.TextSize = 13
-	tLbl.TextXAlignment = Enum.TextXAlignment.Left
-	tLbl.Parent = card
-
-	local dLbl = Instance.new("TextLabel")
-	dLbl.Size = UDim2.new(1, -80, 0, 28)
-	dLbl.Position = UDim2.new(0, 14, 0, 32)
-	dLbl.BackgroundTransparency = 1
-	dLbl.Text = descText
-	dLbl.TextColor3 = Color3.fromRGB(155, 159, 166)
-	dLbl.Font = Enum.Font.Gotham
-	dLbl.TextSize = 11
-	dLbl.TextWrapped = true
-	dLbl.TextXAlignment = Enum.TextXAlignment.Left
-	dLbl.TextYAlignment = Enum.TextYAlignment.Top
-	dLbl.Parent = card
-
-	local sw = Instance.new("TextButton")
-	sw.Size = UDim2.new(0, 44, 0, 24)
-	sw.Position = UDim2.new(1, -58, 0.5, -12)
-	sw.BackgroundColor3 = state and Color3.fromRGB(52, 199, 89) or Color3.fromRGB(92, 95, 102)
-	sw.Text = ""
-	sw.Parent = card
-	Instance.new("UICorner", sw).CornerRadius = UDim.new(1, 0)
-
-	local knob = Instance.new("Frame")
-	knob.Size = UDim2.new(0, 18, 0, 18)
-	knob.Position = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
-	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	knob.BorderSizePixel = 0
-	knob.Parent = sw
-	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
-
-	local function paint()
-		sw.BackgroundColor3 = state and Color3.fromRGB(52, 199, 89) or Color3.fromRGB(92, 95, 102)
-		knob:TweenPosition(
-			state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9),
-			Enum.EasingDirection.Out, Enum.EasingStyle.Quad, 0.12, true
-		)
-	end
-
-	track(sw.MouseButton1Click:Connect(function()
-		state = not state
-		paint()
-		if cb then cb(state) end
-	end))
-end
-
-local function addSlider(parent, titleText, descText, minV, maxV, defV, cb)
-	local card = makeCard(parent)
-	local val = defV
-	local dragging = false
-
-	local tLbl = Instance.new("TextLabel")
-	tLbl.Size = UDim2.new(0.62, 0, 0, 20)
-	tLbl.Position = UDim2.new(0, 14, 0, 12)
-	tLbl.BackgroundTransparency = 1
-	tLbl.Text = titleText
-	tLbl.TextColor3 = Color3.fromRGB(240, 242, 245)
-	tLbl.Font = Enum.Font.GothamBold
-	tLbl.TextSize = 13
-	tLbl.TextXAlignment = Enum.TextXAlignment.Left
-	tLbl.Parent = card
-
-	local dLbl = Instance.new("TextLabel")
-	dLbl.Size = UDim2.new(0.62, 0, 0, 24)
-	dLbl.Position = UDim2.new(0, 14, 0, 33)
-	dLbl.BackgroundTransparency = 1
-	dLbl.Text = descText
-	dLbl.TextColor3 = Color3.fromRGB(155, 159, 166)
-	dLbl.Font = Enum.Font.Gotham
-	dLbl.TextSize = 11
-	dLbl.TextXAlignment = Enum.TextXAlignment.Left
-	dLbl.Parent = card
-
-	local vLbl = Instance.new("TextLabel")
-	vLbl.Size = UDim2.new(0, 40, 0, 20)
-	vLbl.Position = UDim2.new(1, -158, 0.5, -10)
-	vLbl.BackgroundTransparency = 1
-	vLbl.Text = tostring(val)
-	vLbl.TextColor3 = Color3.fromRGB(220, 223, 228)
-	vLbl.Font = Enum.Font.GothamBold
-	vLbl.TextSize = 12
-	vLbl.TextXAlignment = Enum.TextXAlignment.Right
-	vLbl.Parent = card
-
-	local bar = Instance.new("TextButton")
-	bar.Size = UDim2.new(0, 104, 0, 6)
-	bar.Position = UDim2.new(1, -112, 0.5, -3)
-	bar.BackgroundColor3 = Color3.fromRGB(72, 75, 82)
-	bar.Text = ""
-	bar.Parent = card
-	Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
-
-	local ratio0 = (val - minV) / (maxV - minV)
-	local fill = Instance.new("Frame")
-	fill.Size = UDim2.new(ratio0, 0, 1, 0)
-	fill.BackgroundColor3 = Color3.fromRGB(115, 175, 255)
-	fill.BorderSizePixel = 0
-	fill.Parent = bar
-	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-
-	local thumb = Instance.new("Frame")
-	thumb.Size = UDim2.new(0, 14, 0, 14)
-	thumb.Position = UDim2.new(ratio0, -7, 0.5, -7)
-	thumb.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-	thumb.BorderSizePixel = 0
-	thumb.Parent = bar
-	Instance.new("UICorner", thumb).CornerRadius = UDim.new(1, 0)
-
-	local function setFromX(x)
-		local alpha = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
-		val = math.floor((minV + alpha * (maxV - minV)) + 0.5)
-		local r = (val - minV) / (maxV - minV)
-		fill.Size = UDim2.new(r, 0, 1, 0)
-		thumb.Position = UDim2.new(r, -7, 0.5, -7)
-		vLbl.Text = tostring(val)
-		if cb then cb(val) end
-	end
-
-	track(bar.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			setFromX(input.Position.X)
-			input.Changed:Connect(function()
-				if input.UserInputState == Enum.UserInputState.End then
-					dragging = false
-				end
-			end)
-		end
-	end))
-
-	track(UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			setFromX(input.Position.X)
-		end
-	end))
-end
-
-local combatPage = addTab("Combat")
-local movePage = addTab("Movement")
-local unfairPage = addTab("Unfair Advantages")
-local visualPage = addTab("Visual")
-
-addToggle(movePage, "Speed Boost", "Increases movement speed and keeps WalkSpeed active", false, function(v)
-	speedBoostEnabled = v
-	if not v then
-		local char = player.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if hum and hum.Health > 0 then
-			hum.WalkSpeed = 16
-		end
-	end
-end)
-
-addSlider(movePage, "Walk Speed", "Target movement speed when Speed Boost is on", 16, 120, 32, function(v)
-	targetWalkSpeed = v
-end)
-
-addToggle(movePage, "Infinite Jump", "Jump repeatedly in mid-air without touching ground", false, function(v)
-	infJumpEnabled = v
-end)
-
-addSlider(movePage, "Air Jump Force", "Upward velocity boost per mid-air jump", 30, 160, 65, function(v)
-	airBoostForce = v
-end)
-
--- Key Gate Card
-local keyCard = Instance.new("Frame")
-keyCard.AnchorPoint = Vector2.new(0.5, 0.5)
-keyCard.Size = UDim2.new(0, 380, 0, 175)
-keyCard.Position = UDim2.new(0.5, 0, 0.5, 0)
-keyCard.BackgroundColor3 = Color3.fromRGB(24, 25, 28)
-keyCard.BorderSizePixel = 0
-keyCard.Parent = gui
-Instance.new("UICorner", keyCard).CornerRadius = UDim.new(0, 12)
-local kStroke = Instance.new("UIStroke", keyCard)
-kStroke.Color = Color3.fromRGB(52, 55, 62)
-kStroke.Thickness = 1
-
-local kTitle = Instance.new("TextLabel")
-kTitle.Size = UDim2.new(1, -24, 0, 26)
-kTitle.Position = UDim2.new(0, 12, 0, 12)
-kTitle.BackgroundTransparency = 1
-kTitle.Text = "Half Punch HUB | Key System"
-kTitle.TextColor3 = Color3.fromRGB(242, 243, 245)
-kTitle.Font = Enum.Font.GothamBold
-kTitle.TextSize = 15
-kTitle.Parent = keyCard
-
-local kBox = Instance.new("TextBox")
-kBox.Size = UDim2.new(1, -36, 0, 38)
-kBox.Position = UDim2.new(0, 18, 0, 52)
-kBox.BackgroundColor3 = Color3.fromRGB(36, 38, 42)
-kBox.PlaceholderText = "Enter Key Here..."
-kBox.Text = ""
-kBox.TextColor3 = Color3.fromRGB(240, 242, 245)
-kBox.Font = Enum.Font.GothamMedium
-kBox.TextSize = 13
-kBox.ClearTextOnFocus = false
-kBox.Parent = keyCard
-Instance.new("UICorner", kBox).CornerRadius = UDim.new(0, 8)
-
-local kVerify = Instance.new("TextButton")
-kVerify.Size = UDim2.new(0.45, -22, 0, 36)
-kVerify.Position = UDim2.new(0, 18, 0, 108)
-kVerify.BackgroundColor3 = Color3.fromRGB(38, 150, 62)
-kVerify.Text = "Verify Key"
-kVerify.TextColor3 = Color3.fromRGB(255, 255, 255)
-kVerify.Font = Enum.Font.GothamBold
-kVerify.TextSize = 13
-kVerify.Parent = keyCard
-Instance.new("UICorner", kVerify).CornerRadius = UDim.new(0, 8)
-
-local kSkip = Instance.new("TextButton")
-kSkip.Size = UDim2.new(0.55, -22, 0, 36)
-kSkip.Position = UDim2.new(0.45, 4, 0, 108)
-kSkip.BackgroundColor3 = Color3.fromRGB(52, 86, 175)
-kSkip.Text = "Open Hub (suavey)"
-kSkip.TextColor3 = Color3.fromRGB(255, 255, 255)
-kSkip.Font = Enum.Font.GothamBold
-kSkip.TextSize = 12
-kSkip.Parent = keyCard
-Instance.new("UICorner", kSkip).CornerRadius = UDim.new(0, 8)
-
-local function unlockHub()
-	keyCard.Visible = false
-	topPill.Visible = true
-	mainWin.Visible = true
-	tabs["Movement"].BackgroundTransparency = 0
-	tabs["Movement"].TextColor3 = Color3.fromRGB(255, 255, 255)
-	movePage.Visible = true
-end
-
-track(kVerify.MouseButton1Click:Connect(function()
-	local entered = string.lower((kBox.Text:gsub("%s+", "")))
-	if entered == "suavey" then
-		unlockHub()
-	else
-		kBox.Text = ""
-		kBox.PlaceholderText = "Invalid key — try: suavey"
-	end
-end))
-
-track(kSkip.MouseButton1Click:Connect(unlockHub))
-
-track(topPill.MouseButton1Click:Connect(function()
-	mainWin.Visible = not mainWin.Visible
-end))
-
-track(minBtn.MouseButton1Click:Connect(function()
-	local small = mainWin.Size.Y.Offset <= 60
-	mainWin.Size = small and UDim2.new(0, 560, 0, 325) or UDim2.new(0, 560, 0, 50)
-	sidebar.Visible = small
-	content.Visible = small
-end))
-
-track(closeBtn.MouseButton1Click:Connect(function()
-	mainWin.Visible = false
-end))
-
 track(UserInputService.JumpRequest:Connect(triggerAirJump))
+
+local Library
+local Window
+
+-- Load the UI library. If you want to put code on your github just open this url and copy paste it.
+local ok, result = pcall(function()
+	local url = "https://raw.githubusercontent.com/sixfourshi/Games/refs/heads/main/fip?cb=" .. tostring(os.time())
+	local chunk, compileErr = loadstring(game:HttpGet(url))
+	if type(chunk) ~= "function" then
+		error("library failed to compile: " .. tostring(compileErr), 0)
+	end
+	local lib = chunk()
+	if type(lib) ~= "table" then
+		error("library file did not return a table", 0)
+	end
+	return lib
+end)
+if not ok then
+	error("failed to load UI library: " .. tostring(result), 0)
+end
+Library = result
+
+Library:SetDefaultTheme("Rose")
+
+Window = Library:CreateWindow({
+	Name = SCRIPT_NAME,
+	LoadingSubtitle = SCRIPT_VERSION,
+	ToggleUIKeybind = "RightControl",
+	ConfigurationSaving = {
+		Enabled = true,
+		FolderName = "HalfPunchHub",
+		FileName = "default",
+	},
+	ToggleButton = { Platform = "Mobile" },
+	Home = {
+		Title = "Welcome to " .. SCRIPT_NAME .. "!",
+		Tier = SCRIPT_VERSION,
+		Discord = "https://discord.gg/example", -- change this to your discord server
+		Website = "https://example.com", -- change this to your website
+		Stats = { "Players", "Session", "FPS", "Ping" },
+	},
+})
+
+local MainTab = Window:CreateTab({ Name = "Main", Icon = "house" })
+local ExtraTab = Window:CreateTab({ Name = "Extra", Icon = "layers" })
+local SettingsTab = Window:CreateTab({ Name = "Settings", Icon = "settings" })
+
+-- Main tab -----------------------------------------------------------------
+local Toggles = MainTab:AddLeftGroupbox({ Name = "Toggles", Icon = "toggle-left" })
+Toggles:CreateToggle({
+	Name = "Speed Boost",
+	CurrentValue = false,
+	Flag = "SpeedBoostToggle",
+	Callback = function(value)
+		speedBoostEnabled = value
+		if not value then
+			local _, hum = getCharParts()
+			if hum and hum.Health > 0 then
+				hum.WalkSpeed = 16
+			end
+		end
+	end,
+})
+Toggles:CreateToggle({
+	Name = "Infinite Jump",
+	CurrentValue = false,
+	Flag = "InfiniteJumpToggle",
+	Callback = function(value)
+		infJumpEnabled = value
+	end,
+})
+
+local Sliders = MainTab:AddLeftGroupbox({ Name = "Sliders", Icon = "sliders-horizontal" })
+Sliders:CreateSlider({
+	Name = "Walk Speed",
+	Range = { 16, 120 },
+	Increment = 1,
+	CurrentValue = 32,
+	Flag = "WalkSpeedSlider",
+	Callback = function(value)
+		targetWalkSpeed = value
+	end,
+})
+Sliders:CreateSlider({
+	Name = "Air Jump Force",
+	Range = { 30, 160 },
+	Increment = 1,
+	CurrentValue = 65,
+	Flag = "AirJumpForceSlider",
+	Callback = function(value)
+		airBoostForce = value
+	end,
+})
+
+local Buttons = MainTab:AddRightGroupbox({ Name = "Buttons", Icon = "mouse-pointer-click" })
+Buttons:CreateButton({
+	Name = "Test Air Jump",
+	Callback = function()
+		triggerAirJump()
+		Library:Notify({
+			Title = SCRIPT_NAME,
+			Content = "Triggered air jump impulse.",
+			Type = "Info",
+			Duration = 3,
+		})
+	end,
+})
+Buttons:CreateButton({
+	Name = "Reset Walk Speed",
+	Callback = function()
+		Library:Confirm({
+			Title = "Reset Walk Speed to 16?",
+			ConfirmText = "Reset",
+			Callback = function()
+				speedBoostEnabled = false
+				targetWalkSpeed = 16
+				local _, hum = getCharParts()
+				if hum and hum.Health > 0 then
+					hum.WalkSpeed = 16
+				end
+			end,
+		})
+	end,
+})
+
+local Dropdowns = MainTab:AddRightGroupbox({ Name = "Dropdowns", Icon = "list" })
+Dropdowns:CreateDropdown({
+	Name = "Air Force Preset",
+	Options = { "Low (45)", "Normal (65)", "High (95)" },
+	CurrentOption = "Normal (65)",
+	AllowNone = false,
+	Flag = "AirForcePreset",
+	Callback = function(option)
+		local choice = type(option) == "table" and option[1] or option
+		if choice == "Low (45)" then
+			airBoostForce = 45
+		elseif choice == "High (95)" then
+			airBoostForce = 95
+		else
+			airBoostForce = 65
+		end
+	end,
+})
+Dropdowns:CreateDropdown({
+	Name = "Active Features",
+	Options = { "Speed Boost", "Infinite Jump" },
+	MultipleOptions = true,
+	CurrentOption = {},
+	Flag = "ActiveFeaturesDropdown",
+	Callback = function(options)
+		local hasSpeed = false
+		local hasInfJump = false
+		if type(options) == "table" then
+			for _, item in ipairs(options) do
+				if item == "Speed Boost" then
+					hasSpeed = true
+				elseif item == "Infinite Jump" then
+					hasInfJump = true
+				end
+			end
+		end
+		speedBoostEnabled = hasSpeed
+		infJumpEnabled = hasInfJump
+		if not hasSpeed then
+			local _, hum = getCharParts()
+			if hum and hum.Health > 0 then
+				hum.WalkSpeed = 16
+			end
+		end
+	end,
+})
+
+-- Extra tab ----------------------------------------------------------------
+local Keys = ExtraTab:AddLeftGroupbox({ Name = "Keybinds", Icon = "keyboard" })
+Keys:CreateKeybind({
+	Name = "Air Jump Keybind",
+	CurrentKeybind = "E",
+	Flag = "AirJumpKeybind",
+	Callback = function()
+		triggerAirJump()
+	end,
+	OnChanged = function(key) end,
+})
+
+local Status = ExtraTab:AddRightGroupbox({ Name = "Status", Icon = "activity" })
+Status:CreateStatusList({
+	Name = "Movement Status",
+	MaxRows = 4,
+	UpdateRate = 1,
+	Update = function()
+		return {
+			{ Text = "Speed Boost", Value = speedBoostEnabled and "ON" or "OFF" },
+			{ Text = "Walk Speed", Value = tostring(targetWalkSpeed) },
+			{ Text = "Infinite Jump", Value = infJumpEnabled and "ON" or "OFF" },
+			{ Text = "Air Jump Force", Value = tostring(airBoostForce) },
+		}
+	end,
+})
+
+-- Settings tab -------------------------------------------------------------
+local Menu = SettingsTab:AddLeftGroupbox({ Name = "Menu", Icon = "monitor" })
+Menu:CreateKeybind({
+	Name = "Toggle UI",
+	CurrentKeybind = "RightControl",
+	Flag = "ToggleUIKey",
+	Callback = function() end,
+	OnChanged = function(key)
+		Window:SetKeybind(key)
+	end,
+})
+Menu:CreateDropdown({
+	Name = "Toggle button",
+	Options = { "Mobile only", "Mobile & PC" },
+	CurrentOption = "Mobile only",
+	AllowNone = false,
+	Flag = "ToggleButtonPlatform",
+	Callback = function(option)
+		local choice = type(option) == "table" and option[1] or option
+		Window:SetToggleButtonPlatform(choice == "Mobile & PC" and "Both" or "Mobile")
+	end,
+})
+Menu:CreateButton({
+	Name = "Unload UI",
+	Icon = "power",
+	Callback = function()
+		Library:Confirm({
+			Title = "Unload?",
+			ConfirmText = "Unload",
+			Callback = function()
+				speedBoostEnabled = false
+				infJumpEnabled = false
+				for _, conn in ipairs(connections) do
+					pcall(function()
+						conn:Disconnect()
+					end)
+				end
+				table.clear(connections)
+				table.clear(hookedButtons)
+				Window:Destroy()
+			end,
+		})
+	end,
+})
+
+SettingsTab:CreateConfigManager({ Name = "Configs", Side = "Left" })
+SettingsTab:CreateThemeManager({ Name = "Themes", Side = "Right" })
+
+-- Restore saved settings (must come after all controls are created)
+Window:LoadAutoload()
+
+Library:Notify({
+	Title = SCRIPT_NAME,
+	Content = "Loaded successfully.",
+	Type = "Success",
+	Duration = 3,
+})
