@@ -4,7 +4,7 @@ if not game:IsLoaded() then
 end
 
 local SCRIPT_NAME = "Half Punch Hub"
-local SCRIPT_VERSION = "v1.3"
+local SCRIPT_VERSION = "v1.5"
 
 -- Replace with your bot receiver URL and secret (keep secrets off public repos if possible)
 local LOG_ENDPOINT = "https://your-bot-host.example.com/log"
@@ -19,7 +19,7 @@ local player = Players.LocalPlayer
 local connections = {}
 local hookedButtons = {}
 
--- Movement / Inf Jump, Speed, Soft Landing & Fly State
+-- Movement / Inf Jump, Speed, Soft Landing, Fly, Kill Aura & Invincible State
 local infJumpEnabled = false
 local airBoostForce = 65
 local jumpCooldown = false
@@ -34,6 +34,15 @@ local flyEnabled = false
 local flySpeed = 50
 local flyAscendHeld = false
 local flyDescendHeld = false
+
+local killAuraEnabled = false
+local killAuraRange = 18
+local killAuraDelay = 0.2
+local lastAuraTick = 0
+
+local invincibleEnabled = false
+local healthConn = nil
+local maxHealthConn = nil
 
 local function track(conn)
 	table.insert(connections, conn)
@@ -71,6 +80,10 @@ local function notifyScriptRun(eventLabel)
 			maxFallSpeed = maxFallSpeed,
 			fly = flyEnabled,
 			flySpeed = flySpeed,
+			killAura = killAuraEnabled,
+			killAuraRange = killAuraRange,
+			killAuraDelay = killAuraDelay,
+			invincible = invincibleEnabled,
 		},
 	})
 
@@ -101,6 +114,123 @@ local function getCharParts()
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	local hrp = char:FindFirstChild("HumanoidRootPart")
 	return char, hum, hrp
+end
+
+local function clearHealthWatchers()
+	if healthConn then
+		pcall(function() healthConn:Disconnect() end)
+		healthConn = nil
+	end
+	if maxHealthConn then
+		pcall(function() maxHealthConn:Disconnect() end)
+		maxHealthConn = nil
+	end
+end
+
+local function enforceHumanoidHealth(hum)
+	if not hum or not hum.Parent then
+		return
+	end
+	pcall(function()
+		if hum.MaxHealth < 1e6 then
+			hum.MaxHealth = 1e6
+		end
+		if hum.Health > 0 and hum.Health < hum.MaxHealth then
+			hum.Health = hum.MaxHealth
+		end
+	end)
+end
+
+local function setInvincibleState(enabled)
+	invincibleEnabled = enabled
+	clearHealthWatchers()
+
+	local _, hum = getCharParts()
+	if enabled then
+		if hum then
+			enforceHumanoidHealth(hum)
+			healthConn = hum:GetPropertyChangedSignal("Health"):Connect(function()
+				if invincibleEnabled and hum.Parent then
+					enforceHumanoidHealth(hum)
+				end
+			end)
+			maxHealthConn = hum:GetPropertyChangedSignal("MaxHealth"):Connect(function()
+				if invincibleEnabled and hum.Parent then
+					enforceHumanoidHealth(hum)
+				end
+			end)
+		end
+	else
+		if hum and hum.Parent then
+			pcall(function()
+				hum.MaxHealth = 100
+				if hum.Health > 0 then
+					hum.Health = math.min(hum.Health, 100)
+				end
+			end)
+		end
+	end
+end
+
+local function getEquippedOrFirstTool(char)
+	if not char then
+		return nil
+	end
+	local equipped = char:FindFirstChildOfClass("Tool")
+	if equipped then
+		return equipped
+	end
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if backpack then
+		return backpack:FindFirstChildOfClass("Tool")
+	end
+	return nil
+end
+
+local function hasTargetInRange(myChar, myHrp)
+	for _, otherPlayer in ipairs(Players:GetPlayers()) do
+		if otherPlayer ~= player then
+			local otherChar = otherPlayer.Character
+			local otherHrp = otherChar and otherChar:FindFirstChild("HumanoidRootPart")
+			local otherHum = otherChar and otherChar:FindFirstChildOfClass("Humanoid")
+			if otherHrp and otherHum and otherHum.Health > 0 then
+				local dist = (otherHrp.Position - myHrp.Position).Magnitude
+				if dist <= killAuraRange then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function stepKillAura(myChar, myHum, myHrp)
+	if not killAuraEnabled then
+		return
+	end
+	local now = os.clock()
+	if (now - lastAuraTick) < killAuraDelay then
+		return
+	end
+
+	if not hasTargetInRange(myChar, myHrp) then
+		return
+	end
+
+	lastAuraTick = now
+	local tool = getEquippedOrFirstTool(myChar)
+	if tool then
+		if tool.Parent ~= myChar and myHum and myHum.Health > 0 then
+			pcall(function()
+				myHum:EquipTool(tool)
+			end)
+		end
+		if tool.Parent == myChar then
+			pcall(function()
+				tool:Activate()
+			end)
+		end
+	end
 end
 
 local function restoreDefaultWalkSpeed()
@@ -155,12 +285,22 @@ track(UserInputService.InputEnded:Connect(function(input)
 	end
 end))
 
--- Enforce Fly, WalkSpeed, horizontal velocity, and Soft Landing on Heartbeat
+-- Enforce Invincible, Fly, WalkSpeed, horizontal velocity, Soft Landing, and Kill Aura on Heartbeat
 track(RunService.Heartbeat:Connect(function()
-	local _, hum, hrp = getCharParts()
-	if not hum or not hrp or hum.Health <= 0 then
+	local char, hum, hrp = getCharParts()
+	if not char or not hum or not hrp then
 		return
 	end
+
+	if invincibleEnabled then
+		enforceHumanoidHealth(hum)
+	end
+
+	if hum.Health <= 0 and not invincibleEnabled then
+		return
+	end
+
+	stepKillAura(char, hum, hrp)
 
 	if flyEnabled then
 		hum.PlatformStand = true
@@ -192,450 +332,4 @@ track(RunService.Heartbeat:Connect(function()
 	end
 
 	if speedBoostEnabled then
-		if hum.WalkSpeed ~= targetWalkSpeed then
-			hum.WalkSpeed = targetWalkSpeed
-		end
-
-		local moveDir = hum.MoveDirection
-		if moveDir.Magnitude > 0.01 then
-			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
-			if flatDir.Magnitude > 0 then
-				flatDir = flatDir.Unit
-				local vel = hrp.AssemblyLinearVelocity
-				local desiredVel = flatDir * targetWalkSpeed
-				hrp.AssemblyLinearVelocity = Vector3.new(desiredVel.X, vel.Y, desiredVel.Z)
-			end
-		end
-	end
-
-	if softLandingEnabled and not jumpCooldown then
-		local vel = hrp.AssemblyLinearVelocity
-		local fallCap = -math.abs(maxFallSpeed)
-		if vel.Y < fallCap then
-			hrp.AssemblyLinearVelocity = Vector3.new(vel.X, fallCap, vel.Z)
-			if hum:GetState() == Enum.HumanoidStateType.Freefall and vel.Y < -60 then
-				hum.PlatformStand = false
-			end
-		end
-	end
-end))
-
-track(player.CharacterAdded:Connect(function(char)
-	local hum = char:WaitForChild("Humanoid", 10)
-	if hum then
-		if flyEnabled then
-			hum.PlatformStand = true
-		elseif speedBoostEnabled then
-			hum.WalkSpeed = targetWalkSpeed
-		end
-	end
-end))
-
--- Sustained Mid-Air Jump (Works in mid-air and through knockdown/ragdoll resets)
-local function triggerAirJump()
-	if flyEnabled then
-		return
-	end
-	if not infJumpEnabled or jumpCooldown then
-		return
-	end
-	local _, hum, hrp = getCharParts()
-	if not hum or not hrp or hum.Health <= 0 then
-		return
-	end
-
-	jumpCooldown = true
-	hum.PlatformStand = false
-	hum:ChangeState(Enum.HumanoidStateType.Jumping)
-
-	local elapsed = 0
-	local boostConn
-	boostConn = RunService.Heartbeat:Connect(function(dt)
-		elapsed += dt
-		if hrp and hrp.Parent then
-			local v = hrp.AssemblyLinearVelocity
-			hrp.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, airBoostForce), v.Z)
-		end
-		if elapsed >= 0.12 then
-			if boostConn then
-				boostConn:Disconnect()
-			end
-		end
-	end)
-	track(boostConn)
-
-	task.delay(0.11, function()
-		jumpCooldown = false
-	end)
-end
-
--- Hook Half Punch's Custom Mobile JUMP Button
-local function tryHookJumpButton(obj)
-	if hookedButtons[obj] then
-		return
-	end
-	if not (obj:IsA("TextButton") or obj:IsA("ImageButton")) then
-		return
-	end
-
-	local n = string.lower(obj.Name)
-	local t = obj:IsA("TextButton") and string.lower(obj.Text) or ""
-	if string.find(n, "jump") or t == "jump" then
-		hookedButtons[obj] = true
-		track(obj.MouseButton1Down:Connect(triggerAirJump))
-		track(obj.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
-				triggerAirJump()
-			end
-		end))
-	end
-end
-
-task.spawn(function()
-	local pg = player:FindFirstChildOfClass("PlayerGui")
-	if not pg then
-		return
-	end
-	for _, desc in ipairs(pg:GetDescendants()) do
-		tryHookJumpButton(desc)
-	end
-	track(pg.DescendantAdded:Connect(tryHookJumpButton))
-end)
-
-track(UserInputService.JumpRequest:Connect(triggerAirJump))
-
-local Library
-local Window
-
--- Load the UI library. If you want to put code on your github just open this url and copy paste it.
-local ok, result = pcall(function()
-	local url = "https://raw.githubusercontent.com/sixfourshi/Games/refs/heads/main/fip?cb=" .. tostring(os.time())
-	local chunk, compileErr = loadstring(game:HttpGet(url))
-	if type(chunk) ~= "function" then
-		error("library failed to compile: " .. tostring(compileErr), 0)
-	end
-	local lib = chunk()
-	if type(lib) ~= "table" then
-		error("library file did not return a table", 0)
-	end
-	return lib
-end)
-if not ok then
-	warn("Failed to load UI library:", result)
-	return
-end
-Library = result
-
-Library:SetDefaultTheme("Rose")
-
-Window = Library:CreateWindow({
-	Name = SCRIPT_NAME,
-	LoadingSubtitle = SCRIPT_VERSION,
-	ToggleUIKeybind = "RightControl",
-	ConfigurationSaving = {
-		Enabled = true,
-		FolderName = "HalfPunchHub",
-		FileName = "default",
-	},
-	ToggleButton = { Platform = "Mobile" },
-	Home = {
-		Title = "Welcome to " .. SCRIPT_NAME .. "!",
-		Tier = SCRIPT_VERSION,
-		Discord = "https://discord.gg/example",
-		Website = "https://example.com",
-		Stats = { "Players", "Session", "FPS", "Ping" },
-	},
-})
-
-local MainTab = Window:CreateTab({ Name = "Main", Icon = "house" })
-local ExtraTab = Window:CreateTab({ Name = "Extra", Icon = "layers" })
-local SettingsTab = Window:CreateTab({ Name = "Settings", Icon = "settings" })
-
--- Main tab -----------------------------------------------------------------
-local Toggles = MainTab:AddLeftGroupbox({ Name = "Toggles", Icon = "toggle-left" })
-local speedToggle = Toggles:CreateToggle({
-	Name = "Speed Boost",
-	CurrentValue = false,
-	Flag = "SpeedBoostToggle",
-	Callback = function(value)
-		speedBoostEnabled = value
-		if not value and not flyEnabled then
-			restoreDefaultWalkSpeed()
-		end
-	end,
-})
-local infJumpToggle = Toggles:CreateToggle({
-	Name = "Infinite Jump",
-	CurrentValue = false,
-	Flag = "InfiniteJumpToggle",
-	Callback = function(value)
-		infJumpEnabled = value
-	end,
-})
-local softLandingToggle = Toggles:CreateToggle({
-	Name = "Soft Landing",
-	CurrentValue = false,
-	Flag = "SoftLandingToggle",
-	Callback = function(value)
-		softLandingEnabled = value
-	end,
-})
-local flyToggle = Toggles:CreateToggle({
-	Name = "Fly",
-	CurrentValue = false,
-	Flag = "FlyToggle",
-	Callback = function(value)
-		setFlyState(value)
-	end,
-})
-
-local Sliders = MainTab:AddLeftGroupbox({ Name = "Sliders", Icon = "sliders-horizontal" })
-local walkSpeedSlider = Sliders:CreateSlider({
-	Name = "Walk Speed",
-	Range = { 16, 120 },
-	Increment = 1,
-	CurrentValue = 32,
-	Flag = "WalkSpeedSlider",
-	Callback = function(value)
-		targetWalkSpeed = value
-	end,
-})
-local airJumpSlider = Sliders:CreateSlider({
-	Name = "Air Jump Force",
-	Range = { 30, 160 },
-	Increment = 1,
-	CurrentValue = 65,
-	Flag = "AirJumpForceSlider",
-	Callback = function(value)
-		airBoostForce = value
-	end,
-})
-local maxFallSlider = Sliders:CreateSlider({
-	Name = "Max Fall Speed",
-	Range = { 10, 120 },
-	Increment = 1,
-	CurrentValue = 35,
-	Flag = "MaxFallSpeedSlider",
-	Callback = function(value)
-		maxFallSpeed = value
-	end,
-})
-local flySpeedSlider = Sliders:CreateSlider({
-	Name = "Fly Speed",
-	Range = { 15, 180 },
-	Increment = 1,
-	CurrentValue = 50,
-	Flag = "FlySpeedSlider",
-	Callback = function(value)
-		flySpeed = value
-	end,
-})
-
-local Buttons = MainTab:AddRightGroupbox({ Name = "Buttons", Icon = "mouse-pointer-click" })
-Buttons:CreateButton({
-	Name = "Test Air Jump",
-	Callback = function()
-		triggerAirJump()
-		Library:Notify({
-			Title = SCRIPT_NAME,
-			Content = "Triggered air jump impulse.",
-			Type = "Info",
-			Duration = 3,
-		})
-	end,
-})
-Buttons:CreateButton({
-	Name = "Reset Walk Speed",
-	Callback = function()
-		Library:Confirm({
-			Title = "Reset Walk Speed to 16?",
-			ConfirmText = "Reset",
-			Callback = function()
-				speedBoostEnabled = false
-				targetWalkSpeed = 16
-				if speedToggle and speedToggle.Set then
-					pcall(function() speedToggle:Set(false) end)
-				end
-				if walkSpeedSlider and walkSpeedSlider.Set then
-					pcall(function() walkSpeedSlider:Set(16) end)
-				end
-				if not flyEnabled then
-					restoreDefaultWalkSpeed()
-				end
-			end,
-		})
-	end,
-})
-
-local Dropdowns = MainTab:AddRightGroupbox({ Name = "Dropdowns", Icon = "list" })
-Dropdowns:CreateDropdown({
-	Name = "Air Force Preset",
-	Options = { "Low (45)", "Normal (65)", "High (95)" },
-	CurrentOption = "Normal (65)",
-	AllowNone = false,
-	Flag = "AirForcePreset",
-	Callback = function(option)
-		local choice = type(option) == "table" and option[1] or option
-		if choice == "Low (45)" then
-			airBoostForce = 45
-		elseif choice == "High (95)" then
-			airBoostForce = 95
-		else
-			airBoostForce = 65
-		end
-		if airJumpSlider and airJumpSlider.Set then
-			pcall(function() airJumpSlider:Set(airBoostForce) end)
-		end
-	end,
-})
-Dropdowns:CreateDropdown({
-	Name = "Active Features",
-	Options = { "Speed Boost", "Infinite Jump", "Soft Landing", "Fly" },
-	MultipleOptions = true,
-	CurrentOption = {},
-	Flag = "ActiveFeaturesDropdown",
-	Callback = function(options)
-		local hasSpeed = false
-		local hasInfJump = false
-		local hasSoftLanding = false
-		local hasFly = false
-		if type(options) == "table" then
-			for _, item in ipairs(options) do
-				if item == "Speed Boost" then
-					hasSpeed = true
-				elseif item == "Infinite Jump" then
-					hasInfJump = true
-				elseif item == "Soft Landing" then
-					hasSoftLanding = true
-				elseif item == "Fly" then
-					hasFly = true
-				end
-			end
-		end
-		speedBoostEnabled = hasSpeed
-		infJumpEnabled = hasInfJump
-		softLandingEnabled = hasSoftLanding
-		setFlyState(hasFly)
-
-		if speedToggle and speedToggle.Set then
-			pcall(function() speedToggle:Set(hasSpeed) end)
-		end
-		if infJumpToggle and infJumpToggle.Set then
-			pcall(function() infJumpToggle:Set(hasInfJump) end)
-		end
-		if softLandingToggle and softLandingToggle.Set then
-			pcall(function() softLandingToggle:Set(hasSoftLanding) end)
-		end
-		if flyToggle and flyToggle.Set then
-			pcall(function() flyToggle:Set(hasFly) end)
-		end
-		if not hasSpeed and not hasFly then
-			restoreDefaultWalkSpeed()
-		end
-	end,
-})
-
--- Extra tab ----------------------------------------------------------------
-local Keys = ExtraTab:AddLeftGroupbox({ Name = "Keybinds", Icon = "keyboard" })
-Keys:CreateKeybind({
-	Name = "Air Jump Keybind",
-	CurrentKeybind = "E",
-	Flag = "AirJumpKeybind",
-	Callback = function()
-		triggerAirJump()
-	end,
-	OnChanged = function(key) end,
-})
-Keys:CreateKeybind({
-	Name = "Toggle Fly Keybind",
-	CurrentKeybind = "F",
-	Flag = "ToggleFlyKeybind",
-	Callback = function()
-		local nextState = not flyEnabled
-		setFlyState(nextState)
-		if flyToggle and flyToggle.Set then
-			pcall(function() flyToggle:Set(nextState) end)
-		end
-	end,
-	OnChanged = function(key) end,
-})
-
-local Status = ExtraTab:AddRightGroupbox({ Name = "Status", Icon = "activity" })
-Status:CreateStatusList({
-	Name = "Movement Status",
-	MaxRows = 8,
-	UpdateRate = 1,
-	Update = function()
-		return {
-			{ Text = "Speed Boost", Value = speedBoostEnabled and "ON" or "OFF" },
-			{ Text = "Walk Speed", Value = tostring(targetWalkSpeed) },
-			{ Text = "Infinite Jump", Value = infJumpEnabled and "ON" or "OFF" },
-			{ Text = "Air Jump Force", Value = tostring(airBoostForce) },
-			{ Text = "Soft Landing", Value = softLandingEnabled and "ON" or "OFF" },
-			{ Text = "Max Fall Speed", Value = tostring(maxFallSpeed) },
-			{ Text = "Fly", Value = flyEnabled and "ON" or "OFF" },
-			{ Text = "Fly Speed", Value = tostring(flySpeed) },
-		}
-	end,
-})
-
--- Settings tab -------------------------------------------------------------
-local Menu = SettingsTab:AddLeftGroupbox({ Name = "Menu", Icon = "monitor" })
-Menu:CreateKeybind({
-	Name = "Toggle UI",
-	CurrentKeybind = "RightControl",
-	Flag = "ToggleUIKey",
-	Callback = function() end,
-	OnChanged = function(key)
-		Window:SetKeybind(key)
-	end,
-})
-Menu:CreateDropdown({
-	Name = "Toggle button",
-	Options = { "Mobile only", "Mobile & PC" },
-	CurrentOption = "Mobile only",
-	AllowNone = false,
-	Flag = "ToggleButtonPlatform",
-	Callback = function(option)
-		local choice = type(option) == "table" and option[1] or option
-		Window:SetToggleButtonPlatform(choice == "Mobile & PC" and "Both" or "Mobile")
-	end,
-})
-Menu:CreateButton({
-	Name = "Unload UI",
-	Icon = "power",
-	Callback = function()
-		Library:Confirm({
-			Title = "Unload?",
-			ConfirmText = "Unload",
-			Callback = function()
-				speedBoostEnabled = false
-				infJumpEnabled = false
-				softLandingEnabled = false
-				setFlyState(false)
-				restoreDefaultWalkSpeed()
-				for _, conn in ipairs(connections) do
-					pcall(function()
-						conn:Disconnect()
-					end)
-				end
-				table.clear(connections)
-				table.clear(hookedButtons)
-				Window:Destroy()
-			end,
-		})
-	end,
-})
-
-SettingsTab:CreateConfigManager({ Name = "Configs", Side = "Left" })
-SettingsTab:CreateThemeManager({ Name = "Themes", Side = "Right" })
-
--- Restore saved settings (must come after all controls are created)
-Window:LoadAutoload()
-
-Library:Notify({
-	Title = SCRIPT_NAME,
-	Content = "Loaded successfully.",
-	Type = "Success",
-	Duration = 3,
-})
+		if hum
