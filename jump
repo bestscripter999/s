@@ -1,15 +1,507 @@
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
-local infiniteJumpEnabled = true
+local infiniteJumpEnabled = false
+local customJumpPower = 50
 local jumpDebounce = false
+local activeTab = "Movement"
 
 local function getHumanoid()
 	local character = player.Character or player.CharacterAdded:Wait()
 	return character:FindFirstChildOfClass("Humanoid")
 end
 
+-- Root ScreenGui
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "MovementHubUI"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+if gethui then
+	screenGui.Parent = gethui()
+elseif syn and syn.protect_gui then
+	syn.protect_gui(screenGui)
+	screenGui.Parent = game:GetService("CoreGui")
+else
+	screenGui.Parent = player:WaitForChild("PlayerGui")
+end
+
+local function makeDraggable(frame, handle)
+	local dragging = false
+	local dragInput, dragStart, startPos
+
+	handle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = frame.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	handle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			frame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+-- Top Floating "Open Menu" Pill
+local openPill = Instance.new("TextButton")
+openPill.Name = "OpenMenuPill"
+openPill.Size = UDim2.new(0, 128, 0, 32)
+openPill.Position = UDim2.new(0.5, -64, 0.02, 0)
+openPill.BackgroundColor3 = Color3.fromRGB(22, 24, 27)
+openPill.TextColor3 = Color3.fromRGB(115, 224, 122)
+openPill.Font = Enum.Font.GothamBold
+openPill.TextSize = 13
+openPill.Text = "Hub | Open Menu"
+openPill.Parent = screenGui
+
+local pillCorner = Instance.new("UICorner")
+pillCorner.CornerRadius = UDim.new(1, 0)
+pillCorner.Parent = openPill
+
+local pillStroke = Instance.new("UIStroke")
+pillStroke.Color = Color3.fromRGB(48, 52, 58)
+pillStroke.Thickness = 1
+pillStroke.Parent = openPill
+
+-- Main Hub Window
+local mainWindow = Instance.new("Frame")
+mainWindow.Name = "MainWindow"
+mainWindow.Size = UDim2.new(0, 560, 0, 330)
+mainWindow.Position = UDim2.new(0.5, -280, 0.5, -165)
+mainWindow.BackgroundColor3 = Color3.fromRGB(20, 21, 23)
+mainWindow.BorderSizePixel = 0
+mainWindow.Active = true
+mainWindow.Parent = screenGui
+
+local windowCorner = Instance.new("UICorner")
+windowCorner.CornerRadius = UDim.new(0, 12)
+windowCorner.Parent = mainWindow
+
+local windowStroke = Instance.new("UIStroke")
+windowStroke.Color = Color3.fromRGB(42, 44, 48)
+windowStroke.Thickness = 1
+windowStroke.Parent = mainWindow
+
+-- Top Header Bar
+local headerBar = Instance.new("Frame")
+headerBar.Name = "HeaderBar"
+headerBar.Size = UDim2.new(1, 0, 0, 52)
+headerBar.BackgroundColor3 = Color3.fromRGB(24, 25, 28)
+headerBar.BorderSizePixel = 0
+headerBar.Parent = mainWindow
+
+local headerCorner = Instance.new("UICorner")
+headerCorner.CornerRadius = UDim.new(0, 12)
+headerCorner.Parent = headerBar
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -120, 0, 22)
+titleLabel.Position = UDim2.new(0, 18, 0, 7)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "bestscripter999 | Hub"
+titleLabel.TextColor3 = Color3.fromRGB(242, 243, 245)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 15
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = headerBar
+
+local subtitleLabel = Instance.new("TextLabel")
+subtitleLabel.Size = UDim2.new(1, -120, 0, 16)
+subtitleLabel.Position = UDim2.new(0, 18, 0, 28)
+subtitleLabel.BackgroundTransparency = 1
+subtitleLabel.Text = "Drag header to move  |  Tap Open Menu to toggle"
+subtitleLabel.TextColor3 = Color3.fromRGB(150, 154, 160)
+subtitleLabel.Font = Enum.Font.Gotham
+subtitleLabel.TextSize = 11
+subtitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+subtitleLabel.Parent = headerBar
+
+-- Window Controls (- and X)
+local minimizeBtn = Instance.new("TextButton")
+minimizeBtn.Size = UDim2.new(0, 28, 0, 28)
+minimizeBtn.Position = UDim2.new(1, -68, 0, 12)
+minimizeBtn.BackgroundTransparency = 1
+minimizeBtn.Text = "-"
+minimizeBtn.TextColor3 = Color3.fromRGB(190, 194, 200)
+minimizeBtn.Font = Enum.Font.GothamBold
+minimizeBtn.TextSize = 16
+minimizeBtn.Parent = headerBar
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 28, 0, 28)
+closeBtn.Position = UDim2.new(1, -36, 0, 12)
+closeBtn.BackgroundTransparency = 1
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(190, 194, 200)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+closeBtn.Parent = headerBar
+
+makeDraggable(mainWindow, headerBar)
+makeDraggable(openPill, openPill)
+
+-- Left Sidebar
+local sidebar = Instance.new("Frame")
+sidebar.Name = "Sidebar"
+sidebar.Size = UDim2.new(0, 165, 1, -52)
+sidebar.Position = UDim2.new(0, 0, 0, 52)
+sidebar.BackgroundColor3 = Color3.fromRGB(22, 23, 25)
+sidebar.BorderSizePixel = 0
+sidebar.Parent = mainWindow
+
+local sidebarList = Instance.new("UIListLayout")
+sidebarList.Padding = UDim.new(0, 6)
+sidebarList.Parent = sidebar
+
+local sidebarPad = Instance.new("UIPadding")
+sidebarPad.PaddingTop = UDim.new(0, 12)
+sidebarPad.PaddingLeft = UDim.new(0, 10)
+sidebarPad.PaddingRight = UDim.new(0, 10)
+sidebarPad.Parent = sidebar
+
+-- Content Area
+local contentArea = Instance.new("Frame")
+contentArea.Name = "ContentArea"
+contentArea.Size = UDim2.new(1, -165, 1, -52)
+contentArea.Position = UDim2.new(0, 165, 0, 52)
+contentArea.BackgroundColor3 = Color3.fromRGB(26, 27, 30)
+contentArea.BorderSizePixel = 0
+contentArea.Parent = mainWindow
+
+local contentCorner = Instance.new("UICorner")
+contentCorner.CornerRadius = UDim.new(0, 10)
+contentCorner.Parent = contentArea
+
+local tabButtons = {}
+local tabPages = {}
+
+local function createTab(tabName)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 34)
+	btn.BackgroundColor3 = Color3.fromRGB(22, 23, 25)
+	btn.BackgroundTransparency = 1
+	btn.Text = "  " .. tabName
+	btn.TextColor3 = Color3.fromRGB(165, 169, 175)
+	btn.Font = Enum.Font.GothamMedium
+	btn.TextSize = 13
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.Parent = sidebar
+
+	local btnCorner = Instance.new("UICorner")
+	btnCorner.CornerRadius = UDim.new(0, 8)
+	btnCorner.Parent = btn
+
+	local page = Instance.new("ScrollingFrame")
+	page.Size = UDim2.new(1, -24, 1, -24)
+	page.Position = UDim2.new(0, 12, 0, 12)
+	page.BackgroundTransparency = 1
+	page.ScrollBarThickness = 3
+	page.CanvasSize = UDim2.new(0, 0, 0, 0)
+	page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	page.Visible = false
+	page.Parent = contentArea
+
+	local pageLayout = Instance.new("UIListLayout")
+	pageLayout.Padding = UDim.new(0, 10)
+	pageLayout.Parent = page
+
+	btn.MouseButton1Click:Connect(function()
+		activeTab = tabName
+		for name, tBtn in pairs(tabButtons) do
+			local selected = (name == tabName)
+			tBtn.BackgroundTransparency = selected and 0 or 1
+			tBtn.BackgroundColor3 = Color3.fromRGB(45, 47, 52)
+			tBtn.TextColor3 = selected and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(165, 169, 175)
+		end
+		for name, tPage in pairs(tabPages) do
+			tPage.Visible = (name == tabName)
+		end
+	end)
+
+	tabButtons[tabName] = btn
+	tabPages[tabName] = page
+	return page
+end
+
+local function createCard(parent, height)
+	local card = Instance.new("Frame")
+	card.Size = UDim2.new(1, 0, 0, height or 68)
+	card.BackgroundColor3 = Color3.fromRGB(37, 39, 43)
+	card.BorderSizePixel = 0
+	card.Parent = parent
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = card
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(54, 57, 62)
+	stroke.Thickness = 1
+	stroke.Parent = card
+
+	return card
+end
+
+local function createToggleCard(parent, titleText, descText, defaultVal, onToggle)
+	local card = createCard(parent, 68)
+	local state = defaultVal
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -80, 0, 20)
+	title.Position = UDim2.new(0, 14, 0, 12)
+	title.BackgroundTransparency = 1
+	title.Text = titleText
+	title.TextColor3 = Color3.fromRGB(240, 242, 245)
+	title.Font = Enum.Font.GothamBold
+	title.TextSize = 13
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Parent = card
+
+	local desc = Instance.new("TextLabel")
+	desc.Size = UDim2.new(1, -80, 0, 28)
+	desc.Position = UDim2.new(0, 14, 0, 32)
+	desc.BackgroundTransparency = 1
+	desc.Text = descText
+	desc.TextColor3 = Color3.fromRGB(155, 159, 166)
+	desc.Font = Enum.Font.Gotham
+	desc.TextSize = 11
+	desc.TextWrapped = true
+	desc.TextXAlignment = Enum.TextXAlignment.Left
+	desc.TextYAlignment = Enum.TextYAlignment.Top
+	desc.Parent = card
+
+	local track = Instance.new("TextButton")
+	track.Size = UDim2.new(0, 44, 0, 24)
+	track.Position = UDim2.new(1, -58, 0.5, -12)
+	track.BackgroundColor3 = state and Color3.fromRGB(52, 199, 89) or Color3.fromRGB(92, 95, 102)
+	track.Text = ""
+	track.Parent = card
+
+	local trackCorner = Instance.new("UICorner")
+	trackCorner.CornerRadius = UDim.new(1, 0)
+	trackCorner.Parent = track
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.new(0, 18, 0, 18)
+	knob.Position = state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
+	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	knob.BorderSizePixel = 0
+	knob.Parent = track
+
+	local knobCorner = Instance.new("UICorner")
+	knobCorner.CornerRadius = UDim.new(1, 0)
+	knobCorner.Parent = knob
+
+	local function refresh()
+		track.BackgroundColor3 = state and Color3.fromRGB(52, 199, 89) or Color3.fromRGB(92, 95, 102)
+		knob:TweenPosition(
+			state and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9),
+			Enum.EasingDirection.Out,
+			Enum.EasingStyle.Quad,
+			0.12,
+			true
+		)
+	end
+
+	track.MouseButton1Click:Connect(function()
+		state = not state
+		refresh()
+		if onToggle then
+			onToggle(state)
+		end
+	end)
+end
+
+local function createSliderCard(parent, titleText, descText, minVal, maxVal, defaultVal, onChanged)
+	local card = createCard(parent, 68)
+	local currentVal = defaultVal
+	local sliding = false
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(0.65, 0, 0, 20)
+	title.Position = UDim2.new(0, 14, 0, 12)
+	title.BackgroundTransparency = 1
+	title.Text = titleText
+	title.TextColor3 = Color3.fromRGB(240, 242, 245)
+	title.Font = Enum.Font.GothamBold
+	title.TextSize = 13
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Parent = card
+
+	local desc = Instance.new("TextLabel")
+	desc.Size = UDim2.new(0.62, 0, 0, 24)
+	desc.Position = UDim2.new(0, 14, 0, 33)
+	desc.BackgroundTransparency = 1
+	desc.Text = descText
+	desc.TextColor3 = Color3.fromRGB(155, 159, 166)
+	desc.Font = Enum.Font.Gotham
+	desc.TextSize = 11
+	desc.TextXAlignment = Enum.TextXAlignment.Left
+	desc.Parent = card
+
+	local valueLabel = Instance.new("TextLabel")
+	valueLabel.Size = UDim2.new(0, 40, 0, 20)
+	valueLabel.Position = UDim2.new(1, -158, 0.5, -10)
+	valueLabel.BackgroundTransparency = 1
+	valueLabel.Text = tostring(currentVal)
+	valueLabel.TextColor3 = Color3.fromRGB(220, 223, 228)
+	valueLabel.Font = Enum.Font.GothamBold
+	valueLabel.TextSize = 12
+	valueLabel.TextXAlignment = Enum.TextXAlignment.Right
+	valueLabel.Parent = card
+
+	local barBg = Instance.new("TextButton")
+	barBg.Size = UDim2.new(0, 104, 0, 6)
+	barBg.Position = UDim2.new(1, -112, 0.5, -3)
+	barBg.BackgroundColor3 = Color3.fromRGB(72, 75, 82)
+	barBg.Text = ""
+	barBg.Parent = card
+
+	local barCorner = Instance.new("UICorner")
+	barCorner.CornerRadius = UDim.new(1, 0)
+	barCorner.Parent = barBg
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new((currentVal - minVal) / (maxVal - minVal), 0, 1, 0)
+	fill.BackgroundColor3 = Color3.fromRGB(115, 175, 255)
+	fill.BorderSizePixel = 0
+	fill.Parent = barBg
+
+	local fillCorner = Instance.new("UICorner")
+	fillCorner.CornerRadius = UDim.new(1, 0)
+	fillCorner.Parent = fill
+
+	local thumb = Instance.new("Frame")
+	thumb.Size = UDim2.new(0, 14, 0, 14)
+	thumb.Position = UDim2.new((currentVal - minVal) / (maxVal - minVal), -7, 0.5, -7)
+	thumb.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	thumb.BorderSizePixel = 0
+	thumb.Parent = barBg
+
+	local thumbCorner = Instance.new("UICorner")
+	thumbCorner.CornerRadius = UDim.new(1, 0)
+	thumbCorner.Parent = thumb
+
+	local function updateFromX(posX)
+		local alpha = math.clamp((posX - barBg.AbsolutePosition.X) / barBg.AbsoluteSize.X, 0, 1)
+		local snapped = math.floor((minVal + alpha * (maxVal - minVal)) + 0.5)
+		currentVal = snapped
+		local ratio = (currentVal - minVal) / (maxVal - minVal)
+		fill.Size = UDim2.new(ratio, 0, 1, 0)
+		thumb.Position = UDim2.new(ratio, -7, 0.5, -7)
+		valueLabel.Text = tostring(currentVal)
+		if onChanged then
+			onChanged(currentVal)
+		end
+	end
+
+	barBg.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = true
+			updateFromX(input.Position.X)
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					sliding = false
+				end
+			end)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			updateFromX(input.Position.X)
+		end
+	end)
+end
+
+-- Build Tabs & Controls
+local movementPage = createTab("Movement")
+local settingsPage = createTab("Settings")
+
+createToggleCard(
+	movementPage,
+	"Infinite Jump",
+	"Allows jumping repeatedly in mid-air without touching the ground",
+	false,
+	function(enabled)
+		infiniteJumpEnabled = enabled
+	end
+)
+
+createSliderCard(
+	movementPage,
+	"Jump Power",
+	"Vertical jump force applied to your character",
+	50,
+	250,
+	50,
+	function(val)
+		customJumpPower = val
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			humanoid.UseJumpPower = true
+			humanoid.JumpPower = customJumpPower
+		end
+	end
+)
+
+createToggleCard(
+	settingsPage,
+	"Show Top Menu Pill",
+	"Keep the floating Open Menu button visible at the top of your screen",
+	true,
+	function(enabled)
+		openPill.Visible = enabled
+	end
+)
+
+-- Default to Movement tab
+tabButtons["Movement"].BackgroundTransparency = 0
+tabButtons["Movement"].BackgroundColor3 = Color3.fromRGB(45, 47, 52)
+tabButtons["Movement"].TextColor3 = Color3.fromRGB(255, 255, 255)
+movementPage.Visible = true
+
+-- Window Toggle / Minimize / Close
+openPill.MouseButton1Click:Connect(function()
+	mainWindow.Visible = not mainWindow.Visible
+end)
+
+minimizeBtn.MouseButton1Click:Connect(function()
+	local isMinimized = (mainWindow.Size.Y.Offset <= 60)
+	mainWindow.Size = isMinimized and UDim2.new(0, 560, 0, 330) or UDim2.new(0, 560, 0, 52)
+	sidebar.Visible = isMinimized
+	contentArea.Visible = isMinimized
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+	mainWindow.Visible = false
+end)
+
+-- Infinite Jump Handler
 UserInputService.JumpRequest:Connect(function()
 	if not infiniteJumpEnabled or jumpDebounce then
 		return
@@ -18,19 +510,10 @@ UserInputService.JumpRequest:Connect(function()
 	local humanoid = getHumanoid()
 	if humanoid and humanoid.Health > 0 then
 		jumpDebounce = true
+		humanoid.UseJumpPower = true
+		humanoid.JumpPower = customJumpPower
 		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
 		task.wait(0.08)
 		jumpDebounce = false
-	end
-end)
-
--- Optional: Toggle with the "J" key
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed then
-		return
-	end
-
-	if input.KeyCode == Enum.KeyCode.J then
-		infiniteJumpEnabled = not infiniteJumpEnabled
 	end
 end)
