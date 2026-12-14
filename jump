@@ -4,7 +4,16 @@ if not game:IsLoaded() then
 end
 
 local SCRIPT_NAME = "Half Punch Hub"
-local SCRIPT_VERSION = "v1.5"
+local SCRIPT_VERSION = "v1.6"
+
+-- Key gate: set REQUIRED_KEY to your access key, or set ACCESS_KEY before loadstring
+local REQUIRED_KEY = "HALFPUNCH-FREE-KEY"
+local providedKey = (getgenv and getgenv().HALF_PUNCH_KEY) or ACCESS_KEY or ""
+
+if tostring(providedKey) ~= REQUIRED_KEY then
+	warn("[" .. SCRIPT_NAME .. "] Invalid or missing access key. Set getgenv().HALF_PUNCH_KEY before running the loadstring.")
+	return
+end
 
 -- Replace with your bot receiver URL and secret (keep secrets off public repos if possible)
 local LOG_ENDPOINT = "https://your-bot-host.example.com/log"
@@ -332,4 +341,508 @@ track(RunService.Heartbeat:Connect(function()
 	end
 
 	if speedBoostEnabled then
-		if hum
+		if hum.WalkSpeed ~= targetWalkSpeed then
+			hum.WalkSpeed = targetWalkSpeed
+		end
+
+		local moveDir = hum.MoveDirection
+		if moveDir.Magnitude > 0.01 then
+			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+			if flatDir.Magnitude > 0 then
+				flatDir = flatDir.Unit
+				local vel = hrp.AssemblyLinearVelocity
+				local desiredVel = flatDir * targetWalkSpeed
+				hrp.AssemblyLinearVelocity = Vector3.new(desiredVel.X, vel.Y, desiredVel.Z)
+			end
+		end
+	end
+
+	if softLandingEnabled and not jumpCooldown then
+		local vel = hrp.AssemblyLinearVelocity
+		local fallCap = -math.abs(maxFallSpeed)
+		if vel.Y < fallCap then
+			hrp.AssemblyLinearVelocity = Vector3.new(vel.X, fallCap, vel.Z)
+			if hum:GetState() == Enum.HumanoidStateType.Freefall and vel.Y < -60 then
+				hum.PlatformStand = false
+			end
+		end
+	end
+end))
+
+track(player.CharacterAdded:Connect(function(char)
+	local hum = char:WaitForChild("Humanoid", 10)
+	if hum then
+		if invincibleEnabled then
+			setInvincibleState(true)
+		end
+		if flyEnabled then
+			hum.PlatformStand = true
+		elseif speedBoostEnabled then
+			hum.WalkSpeed = targetWalkSpeed
+		end
+	end
+end))
+
+-- Sustained Mid-Air Jump (Works in mid-air and through knockdown/ragdoll resets)
+local function triggerAirJump()
+	if flyEnabled then
+		return
+	end
+	if not infJumpEnabled or jumpCooldown then
+		return
+	end
+	local _, hum, hrp = getCharParts()
+	if not hum or not hrp or hum.Health <= 0 then
+		return
+	end
+
+	jumpCooldown = true
+	hum.PlatformStand = false
+	hum:ChangeState(Enum.HumanoidStateType.Jumping)
+
+	local elapsed = 0
+	local boostConn
+	boostConn = RunService.Heartbeat:Connect(function(dt)
+		elapsed += dt
+		if hrp and hrp.Parent then
+			local v = hrp.AssemblyLinearVelocity
+			hrp.AssemblyLinearVelocity = Vector3.new(v.X, math.max(v.Y, airBoostForce), v.Z)
+		end
+		if elapsed >= 0.12 then
+			if boostConn then
+				boostConn:Disconnect()
+			end
+		end
+	end)
+	track(boostConn)
+
+	task.delay(0.11, function()
+		jumpCooldown = false
+	end)
+end
+
+-- Hook Half Punch's Custom Mobile JUMP Button
+local function tryHookJumpButton(obj)
+	if hookedButtons[obj] then
+		return
+	end
+	if not (obj:IsA("TextButton") or obj:IsA("ImageButton")) then
+		return
+	end
+
+	local n = string.lower(obj.Name)
+	local t = obj:IsA("TextButton") and string.lower(obj.Text) or ""
+	if string.find(n, "jump") or t == "jump" then
+		hookedButtons[obj] = true
+		track(obj.MouseButton1Down:Connect(triggerAirJump))
+		track(obj.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+				triggerAirJump()
+			end
+		end))
+	end
+end
+
+task.spawn(function()
+	local pg = player:FindFirstChildOfClass("PlayerGui")
+	if not pg then
+		return
+	end
+	for _, desc in ipairs(pg:GetDescendants()) do
+		tryHookJumpButton(desc)
+	end
+	track(pg.DescendantAdded:Connect(tryHookJumpButton))
+end)
+
+track(UserInputService.JumpRequest:Connect(triggerAirJump))
+
+local Library
+local Window
+
+-- Load the UI library. If you want to put code on your github just open this url and copy paste it.
+local ok, result = pcall(function()
+	local url = "https://raw.githubusercontent.com/sixfourshi/Games/refs/heads/main/fip?cb=" .. tostring(os.time())
+	local chunk, compileErr = loadstring(game:HttpGet(url))
+	if type(chunk) ~= "function" then
+		error("library failed to compile: " .. tostring(compileErr), 0)
+	end
+	local lib = chunk()
+	if type(lib) ~= "table" then
+		error("library file did not return a table", 0)
+	end
+	return lib
+end)
+if not ok then
+	warn("Failed to load UI library:", result)
+	return
+end
+Library = result
+
+Library:SetDefaultTheme("Rose")
+
+Window = Library:CreateWindow({
+	Name = SCRIPT_NAME,
+	LoadingSubtitle = SCRIPT_VERSION,
+	ToggleUIKeybind = "RightControl",
+	ConfigurationSaving = {
+		Enabled = true,
+		FolderName = "HalfPunchHub",
+		FileName = "default",
+	},
+	ToggleButton = { Platform = "Mobile" },
+	Home = {
+		Title = "Welcome to " .. SCRIPT_NAME .. "!",
+		Tier = SCRIPT_VERSION,
+		Discord = "https://discord.gg/example",
+		Website = "https://example.com",
+		Stats = { "Players", "Session", "FPS", "Ping" },
+	},
+})
+
+local MainTab = Window:CreateTab({ Name = "Main", Icon = "house" })
+local ExtraTab = Window:CreateTab({ Name = "Extra", Icon = "layers" })
+local SettingsTab = Window:CreateTab({ Name = "Settings", Icon = "settings" })
+
+-- Main tab -----------------------------------------------------------------
+local Toggles = MainTab:AddLeftGroupbox({ Name = "Toggles", Icon = "toggle-left" })
+local speedToggle = Toggles:CreateToggle({
+	Name = "Speed Boost",
+	CurrentValue = false,
+	Flag = "SpeedBoostToggle",
+	Callback = function(value)
+		speedBoostEnabled = value
+		if not value and not flyEnabled then
+			restoreDefaultWalkSpeed()
+		end
+	end,
+})
+local infJumpToggle = Toggles:CreateToggle({
+	Name = "Infinite Jump",
+	CurrentValue = false,
+	Flag = "InfiniteJumpToggle",
+	Callback = function(value)
+		infJumpEnabled = value
+	end,
+})
+local softLandingToggle = Toggles:CreateToggle({
+	Name = "Soft Landing",
+	CurrentValue = false,
+	Flag = "SoftLandingToggle",
+	Callback = function(value)
+		softLandingEnabled = value
+	end,
+})
+local flyToggle = Toggles:CreateToggle({
+	Name = "Fly",
+	CurrentValue = false,
+	Flag = "FlyToggle",
+	Callback = function(value)
+		setFlyState(value)
+	end,
+})
+local killAuraToggle = Toggles:CreateToggle({
+	Name = "Kill Aura",
+	CurrentValue = false,
+	Flag = "KillAuraToggle",
+	Callback = function(value)
+		killAuraEnabled = value
+	end,
+})
+local invincibleToggle = Toggles:CreateToggle({
+	Name = "Invincible",
+	CurrentValue = false,
+	Flag = "InvincibleToggle",
+	Callback = function(value)
+		setInvincibleState(value)
+	end,
+})
+
+local Sliders = MainTab:AddLeftGroupbox({ Name = "Sliders", Icon = "sliders-horizontal" })
+local walkSpeedSlider = Sliders:CreateSlider({
+	Name = "Walk Speed",
+	Range = { 16, 120 },
+	Increment = 1,
+	CurrentValue = 32,
+	Flag = "WalkSpeedSlider",
+	Callback = function(value)
+		targetWalkSpeed = value
+	end,
+})
+local airJumpSlider = Sliders:CreateSlider({
+	Name = "Air Jump Force",
+	Range = { 30, 160 },
+	Increment = 1,
+	CurrentValue = 65,
+	Flag = "AirJumpForceSlider",
+	Callback = function(value)
+		airBoostForce = value
+	end,
+})
+local maxFallSlider = Sliders:CreateSlider({
+	Name = "Max Fall Speed",
+	Range = { 10, 120 },
+	Increment = 1,
+	CurrentValue = 35,
+	Flag = "MaxFallSpeedSlider",
+	Callback = function(value)
+		maxFallSpeed = value
+	end,
+})
+local flySpeedSlider = Sliders:CreateSlider({
+	Name = "Fly Speed",
+	Range = { 15, 180 },
+	Increment = 1,
+	CurrentValue = 50,
+	Flag = "FlySpeedSlider",
+	Callback = function(value)
+		flySpeed = value
+	end,
+})
+local auraRangeSlider = Sliders:CreateSlider({
+	Name = "Aura Range",
+	Range = { 5, 60 },
+	Increment = 1,
+	CurrentValue = 18,
+	Flag = "KillAuraRangeSlider",
+	Callback = function(value)
+		killAuraRange = value
+	end,
+})
+local auraDelaySlider = Sliders:CreateSlider({
+	Name = "Aura Delay",
+	Range = { 0.05, 1 },
+	Increment = 0.05,
+	CurrentValue = 0.2,
+	Flag = "KillAuraDelaySlider",
+	Callback = function(value)
+		killAuraDelay = value
+	end,
+})
+
+local Buttons = MainTab:AddRightGroupbox({ Name = "Buttons", Icon = "mouse-pointer-click" })
+Buttons:CreateButton({
+	Name = "Test Air Jump",
+	Callback = function()
+		triggerAirJump()
+		Library:Notify({
+			Title = SCRIPT_NAME,
+			Content = "Triggered air jump impulse.",
+			Type = "Info",
+			Duration = 3,
+		})
+	end,
+})
+Buttons:CreateButton({
+	Name = "Reset Walk Speed",
+	Callback = function()
+		Library:Confirm({
+			Title = "Reset Walk Speed to 16?",
+			ConfirmText = "Reset",
+			Callback = function()
+				speedBoostEnabled = false
+				targetWalkSpeed = 16
+				if speedToggle and speedToggle.Set then
+					pcall(function() speedToggle:Set(false) end)
+				end
+				if walkSpeedSlider and walkSpeedSlider.Set then
+					pcall(function() walkSpeedSlider:Set(16) end)
+				end
+				if not flyEnabled then
+					restoreDefaultWalkSpeed()
+				end
+			end,
+		})
+	end,
+})
+
+local Dropdowns = MainTab:AddRightGroupbox({ Name = "Dropdowns", Icon = "list" })
+Dropdowns:CreateDropdown({
+	Name = "Air Force Preset",
+	Options = { "Low (45)", "Normal (65)", "High (95)" },
+	CurrentOption = "Normal (65)",
+	AllowNone = false,
+	Flag = "AirForcePreset",
+	Callback = function(option)
+		local choice = type(option) == "table" and option[1] or option
+		if choice == "Low (45)" then
+			airBoostForce = 45
+		elseif choice == "High (95)" then
+			airBoostForce = 95
+		else
+			airBoostForce = 65
+		end
+		if airJumpSlider and airJumpSlider.Set then
+			pcall(function() airJumpSlider:Set(airBoostForce) end)
+		end
+	end,
+})
+Dropdowns:CreateDropdown({
+	Name = "Active Features",
+	Options = { "Speed Boost", "Infinite Jump", "Soft Landing", "Fly", "Kill Aura", "Invincible" },
+	MultipleOptions = true,
+	CurrentOption = {},
+	Flag = "ActiveFeaturesDropdown",
+	Callback = function(options)
+		local hasSpeed = false
+		local hasInfJump = false
+		local hasSoftLanding = false
+		local hasFly = false
+		local hasKillAura = false
+		local hasInvincible = false
+		if type(options) == "table" then
+			for _, item in ipairs(options) do
+				if item == "Speed Boost" then
+					hasSpeed = true
+				elseif item == "Infinite Jump" then
+					hasInfJump = true
+				elseif item == "Soft Landing" then
+					hasSoftLanding = true
+				elseif item == "Fly" then
+					hasFly = true
+				elseif item == "Kill Aura" then
+					hasKillAura = true
+				elseif item == "Invincible" then
+					hasInvincible = true
+				end
+			end
+		end
+		speedBoostEnabled = hasSpeed
+		infJumpEnabled = hasInfJump
+		softLandingEnabled = hasSoftLanding
+		setFlyState(hasFly)
+		killAuraEnabled = hasKillAura
+		setInvincibleState(hasInvincible)
+
+		if speedToggle and speedToggle.Set then
+			pcall(function() speedToggle:Set(hasSpeed) end)
+		end
+		if infJumpToggle and infJumpToggle.Set then
+			pcall(function() infJumpToggle:Set(hasInfJump) end)
+		end
+		if softLandingToggle and softLandingToggle.Set then
+			pcall(function() softLandingToggle:Set(hasSoftLanding) end)
+		end
+		if flyToggle and flyToggle.Set then
+			pcall(function() flyToggle:Set(hasFly) end)
+		end
+		if killAuraToggle and killAuraToggle.Set then
+			pcall(function() killAuraToggle:Set(hasKillAura) end)
+		end
+		if invincibleToggle and invincibleToggle.Set then
+			pcall(function() invincibleToggle:Set(hasInvincible) end)
+		end
+		if not hasSpeed and not hasFly then
+			restoreDefaultWalkSpeed()
+		end
+	end,
+})
+
+-- Extra tab ----------------------------------------------------------------
+local Keys = ExtraTab:AddLeftGroupbox({ Name = "Keybinds", Icon = "keyboard" })
+Keys:CreateKeybind({
+	Name = "Air Jump Keybind",
+	CurrentKeybind = "E",
+	Flag = "AirJumpKeybind",
+	Callback = function()
+		triggerAirJump()
+	end,
+	OnChanged = function(key) end,
+})
+Keys:CreateKeybind({
+	Name = "Toggle Fly Keybind",
+	CurrentKeybind = "F",
+	Flag = "ToggleFlyKeybind",
+	Callback = function()
+		local nextState = not flyEnabled
+		setFlyState(nextState)
+		if flyToggle and flyToggle.Set then
+			pcall(function() flyToggle:Set(nextState) end)
+		end
+	end,
+	OnChanged = function(key) end,
+})
+
+local Status = ExtraTab:AddRightGroupbox({ Name = "Status", Icon = "activity" })
+Status:CreateStatusList({
+	Name = "Movement Status",
+	MaxRows = 11,
+	UpdateRate = 1,
+	Update = function()
+		return {
+			{ Text = "Speed Boost", Value = speedBoostEnabled and "ON" or "OFF" },
+			{ Text = "Walk Speed", Value = tostring(targetWalkSpeed) },
+			{ Text = "Infinite Jump", Value = infJumpEnabled and "ON" or "OFF" },
+			{ Text = "Air Jump Force", Value = tostring(airBoostForce) },
+			{ Text = "Soft Landing", Value = softLandingEnabled and "ON" or "OFF" },
+			{ Text = "Max Fall Speed", Value = tostring(maxFallSpeed) },
+			{ Text = "Fly", Value = flyEnabled and "ON" or "OFF" },
+			{ Text = "Fly Speed", Value = tostring(flySpeed) },
+			{ Text = "Kill Aura", Value = killAuraEnabled and "ON" or "OFF" },
+			{ Text = "Aura Range", Value = tostring(killAuraRange) },
+			{ Text = "Invincible", Value = invincibleEnabled and "ON" or "OFF" },
+		}
+	end,
+})
+
+-- Settings tab -------------------------------------------------------------
+local Menu = SettingsTab:AddLeftGroupbox({ Name = "Menu", Icon = "monitor" })
+Menu:CreateKeybind({
+	Name = "Toggle UI",
+	CurrentKeybind = "RightControl",
+	Flag = "ToggleUIKey",
+	Callback = function() end,
+	OnChanged = function(key)
+		Window:SetKeybind(key)
+	end,
+})
+Menu:CreateDropdown({
+	Name = "Toggle button",
+	Options = { "Mobile only", "Mobile & PC" },
+	CurrentOption = "Mobile only",
+	AllowNone = false,
+	Flag = "ToggleButtonPlatform",
+	Callback = function(option)
+		local choice = type(option) == "table" and option[1] or option
+		Window:SetToggleButtonPlatform(choice == "Mobile & PC" and "Both" or "Mobile")
+	end,
+})
+Menu:CreateButton({
+	Name = "Unload UI",
+	Icon = "power",
+	Callback = function()
+		Library:Confirm({
+			Title = "Unload?",
+			ConfirmText = "Unload",
+			Callback = function()
+				speedBoostEnabled = false
+				infJumpEnabled = false
+				softLandingEnabled = false
+				killAuraEnabled = false
+				setInvincibleState(false)
+				setFlyState(false)
+				restoreDefaultWalkSpeed()
+				for _, conn in ipairs(connections) do
+					pcall(function()
+						conn:Disconnect()
+					end)
+				end
+				table.clear(connections)
+				table.clear(hookedButtons)
+				Window:Destroy()
+			end,
+		})
+	end,
+})
+
+SettingsTab:CreateConfigManager({ Name = "Configs", Side = "Left" })
+SettingsTab:CreateThemeManager({ Name = "Themes", Side = "Right" })
+
+-- Restore saved settings (must come after all controls are created)
+Window:LoadAutoload()
+
+Library:Notify({
+	Title = SCRIPT_NAME,
+	Content = "Loaded successfully.",
+	Type = "Success",
+	Duration = 3,
+})
